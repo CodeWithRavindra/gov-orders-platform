@@ -1,9 +1,12 @@
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
+import os from 'os';
 import JSZip from 'jszip';
 
-export const STORAGE_DIR = path.join(process.cwd(), 'storage', 'originals');
+export const STORAGE_DIR = process.env.VERCEL
+  ? path.join(os.tmpdir(), 'gov-orders-storage', 'originals')
+  : path.join(process.cwd(), 'storage', 'originals');
 export const MAX_FILE_SIZE_BYTES = 15 * 1024 * 1024; // 15 MB
 export const ALLOWED_EXTENSIONS = ['pdf', 'docx', 'txt', 'md'];
 

@@ -47,7 +47,7 @@ function LoginForm() {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ email: e, password: p }),
       });
-      const j = await r.json();
+      const j = await r.json().catch(() => ({}));
       if (r.ok) {
         const dest = getSafeRedirect(nextParam, j.user?.role);
         toast({
@@ -58,7 +58,7 @@ function LoginForm() {
         location.href = dest;
         return;
       }
-      setM(j.error || 'Authentication failed.');
+      setM(j.error || `Authentication failed (HTTP ${r.status}).`);
     } catch {
       setM('Network error while contacting authentication service.');
     } finally {

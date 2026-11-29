@@ -4,7 +4,9 @@ import crypto from 'crypto';
 import { ROLES, normalizeRole } from './rbac';
 import { CATEGORIES, LANGS, STATES } from './constants';
 
-const F = path.join(process.cwd(), 'data', 'db.json');
+import os from 'os';
+const DATA_ROOT = process.env.VERCEL ? path.join(os.tmpdir(), 'gov-orders-data') : path.join(process.cwd(), 'data');
+const F = path.join(DATA_ROOT, 'db.json');
 
 export function hashScrypt(password) {
   const salt = crypto.randomBytes(16).toString('hex');

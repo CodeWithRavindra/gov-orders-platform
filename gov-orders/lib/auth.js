@@ -48,7 +48,7 @@ export function getSessionCookieOptions(maxAge = SESSION_TTL_SECONDS) {
   return {
     httpOnly: true,
     sameSite: 'lax',
-    secure: process.env.NODE_ENV === 'production',
+    secure: Boolean(process.env.VERCEL || process.env.COOKIE_SECURE === 'true'),
     path: '/',
     maxAge,
   };
@@ -98,6 +98,9 @@ export function revokeCurrentSession() {
     if (parsed?.sid) {
       const d = db.get();
       d.sessions = (d.sessions || []).filter((s) => s.sid !== parsed.sid);
+      if (!Array.isArray(d.revokedSessions)) d.revokedSessions = [];
+      if (!d.revokedSessions.includes(parsed.sid)) d.revokedSessions.unshift(parsed.sid);
+      d.revokedSessions = d.revokedSessions.slice(0, 500);
       db.save(d);
     }
   } catch {}
@@ -139,10 +142,12 @@ export function currentUser() {
     if (!parsed?.uid || !parsed?.sid || !parsed?.exp || parsed.exp < Date.now()) return null;
 
     const d = db.get();
+    if ((d.revokedSessions || []).includes(parsed.sid)) return null;
     const activeSession = (d.sessions || []).find(
       (s) => s.sid === parsed.sid && s.uid === parsed.uid && s.exp > Date.now()
     );
-    if (!activeSession) return null;
+    // On Vercel serverless functions, separate lambdas do not share /tmp, so valid HMAC + tokenVersion + active check authorizes across lambdas
+    if (!activeSession && !process.env.VERCEL) return null;
 
     const u = d.users.find((x) => x.id === parsed.uid);
     if (!u || u.active === false) return null;

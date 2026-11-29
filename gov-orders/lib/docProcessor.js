@@ -1,3 +1,4 @@
+import os from 'os';
 import path from 'path';
 import { pathToFileURL } from 'url';
 import mammoth from 'mammoth';
@@ -183,7 +184,9 @@ async function runOcrOnPdf(pdfDoc, numPages) {
   const worker = await createWorker('eng', 1, {
     langPath,
     gzip: true,
-    cachePath: path.join(process.cwd(), 'storage', '.ocr-cache'),
+    cachePath: process.env.VERCEL
+      ? path.join(os.tmpdir(), 'gov-orders-ocr-cache')
+      : path.join(process.cwd(), 'storage', '.ocr-cache'),
   });
 
   const maxPages = Math.min(numPages, 12);
