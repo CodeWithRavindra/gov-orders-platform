@@ -1,0 +1,1 @@
+{"name":"gov-orders","version":"1.0.0","private":true,"scripts":{"dev":"next dev","build":"next build","start":"next start"},"dependencies":{"@napi-rs/canvas":"^1.2.1","@tesseract.js-data/eng":"^1.0.0","jszip":"^3.10.2","mammoth":"^1.13.0","next":"14.2.15","pdfjs-dist":"^6.5.438","react":"^18.3.1","react-dom":"^18.3.1","tesseract.js":"^7.0.0"}}
