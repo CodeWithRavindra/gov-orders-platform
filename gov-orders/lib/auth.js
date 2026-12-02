@@ -176,6 +176,29 @@ export function requireRole(...roles) {
   return !roles.length || normAllowed.includes(u.role) ? u : null;
 }
 
+export function signOAuthState(nextPath = '') {
+  const nonce = crypto.randomBytes(16).toString('base64url');
+  const payload = Buffer.from(
+    JSON.stringify({ nonce, next: nextPath || '', exp: Date.now() + 10 * 60 * 1000 })
+  ).toString('base64url');
+  return `${payload}.${signPayload(payload)}`;
+}
+
+export function verifyOAuthState(token, cookieToken) {
+  if (!token || !cookieToken || !timingSafeStringEqual(token, cookieToken)) return null;
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [payload, sig] = parts;
+  if (!payload || !sig || !timingSafeStringEqual(sig, signPayload(payload))) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+    if (!parsed?.nonce || !parsed?.exp || parsed.exp < Date.now()) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
 export function appendAuditLog(data, actor, action, target, details = '') {
   if (!Array.isArray(data.auditLogs)) data.auditLogs = [];
   data.auditLogs.unshift({

@@ -11,28 +11,58 @@ import { ArrowLeftIcon, DashboardIcon, GlobeIcon, LogInIcon, ShieldIcon, UserChe
 function getSafeRedirect(nextParam, role) {
   const defaultDest = role === ROLES.CITIZEN ? '/citizen' : '/dashboard';
   if (!nextParam || typeof nextParam !== 'string') return defaultDest;
-  // Prevent open redirect: only allow relative internal paths starting with single '/'
   if (!nextParam.startsWith('/') || nextParam.startsWith('//')) return defaultDest;
   if (role === ROLES.CITIZEN && nextParam.startsWith('/dashboard')) return '/citizen';
   return nextParam;
 }
 
+const OAUTH_ERRORS = {
+  google_not_configured:
+    'Google OAuth is not configured yet. Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in .env.local or Vercel Environment Variables.',
+  google_cancelled: 'Google sign-in was cancelled.',
+  invalid_oauth_state: 'Security check failed (expired or invalid OAuth state). Please try again.',
+  google_token_failed: 'Failed to exchange authorization code with Google.',
+  email_unverified: 'Your Google account email must be verified before signing in.',
+  account_deactivated: 'This account has been deactivated. Contact a Super Administrator.',
+  google_failed: 'Google authentication failed. Please try again.',
+};
+
+function GoogleMark() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" style={{ flexShrink: 0 }}>
+      <path fill="#4285F4" d="M23.745 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-8.97z" />
+      <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24z" />
+      <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14z" />
+      <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96z" />
+    </svg>
+  );
+}
+
 function LoginForm() {
   const searchParams = useSearchParams();
   const nextParam = searchParams.get('next');
+  const oauthErrorCode = searchParams.get('error');
 
   const [e, setE] = useState('official@gov.in');
   const [p, setP] = useState('');
-  const [m, setM] = useState('');
+  const [m, setM] = useState(oauthErrorCode ? OAUTH_ERRORS[oauthErrorCode] || 'Sign-in error.' : '');
   const [busy, setBusy] = useState(false);
   const [existingUser, setExistingUser] = useState(null);
+  const [googleEnabled, setGoogleEnabled] = useState(true);
   const { toast } = useToast();
+
+  useEffect(() => {
+    if (oauthErrorCode) {
+      setM(OAUTH_ERRORS[oauthErrorCode] || 'Google sign-in failed.');
+    }
+  }, [oauthErrorCode]);
 
   useEffect(() => {
     fetch('/api/auth')
       .then((r) => r.json())
       .then((d) => {
         if (d.user) setExistingUser(d.user);
+        if (typeof d.googleEnabled === 'boolean') setGoogleEnabled(d.googleEnabled);
       })
       .catch(() => {});
   }, []);
@@ -64,6 +94,13 @@ function LoginForm() {
     } finally {
       setBusy(false);
     }
+  };
+
+  const startGoogleLogin = () => {
+    const url = nextParam
+      ? `/api/auth/google?next=${encodeURIComponent(nextParam)}`
+      : '/api/auth/google';
+    location.href = url;
   };
 
   const fillDemo = (email, pass) => {
@@ -115,7 +152,7 @@ function LoginForm() {
               <div>
                 <h2 style={{ margin: 0, fontSize: '1.25rem' }}>Login / Sign In</h2>
                 <div className="mut" style={{ fontSize: '0.82rem' }}>
-                  Sign in to access your role dashboard
+                  Sign in with Google or your official credentials
                 </div>
               </div>
             </div>
@@ -125,6 +162,37 @@ function LoginForm() {
                 <AlertBanner variant="error" message={m} />
               </div>
             )}
+
+            <button
+              type="button"
+              className="btn lg"
+              disabled={busy}
+              onClick={startGoogleLogin}
+              style={{
+                width: '100%',
+                marginTop: '0.4rem',
+                justifyContent: 'center',
+                gap: '0.65rem',
+                fontWeight: 600,
+              }}
+            >
+              <GoogleMark />
+              <span>Continue with Google</span>
+            </button>
+
+            {!googleEnabled && (
+              <div className="mut" style={{ fontSize: '0.74rem', marginTop: '0.4rem', textAlign: 'center' }}>
+                Set <code>GOOGLE_CLIENT_ID</code> &amp; <code>GOOGLE_CLIENT_SECRET</code> in environment variables to enable Google OAuth.
+              </div>
+            )}
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', margin: '1rem 0 0.3rem' }}>
+              <div style={{ flex: 1, height: 1, background: 'var(--line)' }} />
+              <span className="mut" style={{ fontSize: '0.76rem', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                or with email
+              </span>
+              <div style={{ flex: 1, height: 1, background: 'var(--line)' }} />
+            </div>
 
             <label htmlFor="e">Email address</label>
             <input id="e" value={e} onChange={(x) => setE(x.target.value)} type="email" required autoComplete="email" />

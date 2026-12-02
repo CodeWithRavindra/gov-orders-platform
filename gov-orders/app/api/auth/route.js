@@ -22,7 +22,8 @@ export const dynamic = 'force-dynamic';
 
 export const GET = () => {
   const user = currentUser();
-  return N.json({ user });
+  const googleEnabled = Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET);
+  return N.json({ user, googleEnabled });
 };
 
 export async function POST(req) {
