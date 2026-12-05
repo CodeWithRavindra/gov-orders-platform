@@ -24,6 +24,8 @@ const OAUTH_ERRORS = {
   google_token_failed: 'Failed to exchange authorization code with Google.',
   email_unverified: 'Your Google account email must be verified before signing in.',
   account_deactivated: 'This account has been deactivated. Contact a Super Administrator.',
+  admin_access_required:
+    'This Google account does not have Admin/Staff access yet. Sign in as User, use official credentials (e.g. admin@gov.in), or add this email to ADMIN_GOOGLE_EMAILS.',
   google_failed: 'Google authentication failed. Please try again.',
 };
 
@@ -41,10 +43,19 @@ function GoogleMark() {
 function LoginForm() {
   const searchParams = useSearchParams();
   const nextParam = searchParams.get('next');
+  const portalParam = searchParams.get('portal');
   const oauthErrorCode = searchParams.get('error');
   const oauthErrorDetail = searchParams.get('detail');
 
-  const [e, setE] = useState('official@gov.in');
+  const initialPortal =
+    portalParam === 'admin' || portalParam === 'user'
+      ? portalParam
+      : nextParam?.startsWith('/dashboard')
+        ? 'admin'
+        : 'user';
+
+  const [portal, setPortal] = useState(initialPortal);
+  const [e, setE] = useState(initialPortal === 'admin' ? 'official@gov.in' : 'citizen@gov.in');
   const [p, setP] = useState('');
   const [m, setM] = useState(
     oauthErrorCode
@@ -55,6 +66,12 @@ function LoginForm() {
   const [existingUser, setExistingUser] = useState(null);
   const [googleEnabled, setGoogleEnabled] = useState(true);
   const { toast } = useToast();
+
+  useEffect(() => {
+    if (portalParam === 'admin' || portalParam === 'user') {
+      setPortal(portalParam);
+    }
+  }, [portalParam]);
 
   useEffect(() => {
     if (oauthErrorCode) {
@@ -101,14 +118,23 @@ function LoginForm() {
     }
   };
 
-  const startGoogleLogin = () => {
-    const url = nextParam
-      ? `/api/auth/google?next=${encodeURIComponent(nextParam)}`
-      : '/api/auth/google';
-    location.href = url;
+  const selectPortal = (nextPortal) => {
+    setPortal(nextPortal);
+    setM('');
+    if (!p && (e === 'official@gov.in' || e === 'citizen@gov.in' || !e)) {
+      setE(nextPortal === 'admin' ? 'official@gov.in' : 'citizen@gov.in');
+    }
   };
 
-  const fillDemo = (email, pass) => {
+  const startGoogleLogin = () => {
+    const params = new URLSearchParams();
+    params.set('portal', portal);
+    if (nextParam) params.set('next', nextParam);
+    location.href = `/api/auth/google?${params.toString()}`;
+  };
+
+  const fillDemo = (email, pass, demoPortal) => {
+    setPortal(demoPortal);
     setE(email);
     setP(pass);
     setM('');
@@ -157,9 +183,57 @@ function LoginForm() {
               <div>
                 <h2 style={{ margin: 0, fontSize: '1.25rem' }}>Login / Sign In</h2>
                 <div className="mut" style={{ fontSize: '0.82rem' }}>
-                  Sign in with Google or your official credentials
+                  {portal === 'admin'
+                    ? 'Staff & Super Admin access for order publishing & translation workflow'
+                    : 'Citizen portal to browse, search & read verified public orders'}
                 </div>
               </div>
+            </div>
+
+            <div
+              role="tablist"
+              aria-label="Sign-in account type"
+              style={{
+                display: 'grid',
+                gridTemplateColumns: '1fr 1fr',
+                gap: '0.45rem',
+                padding: '0.3rem',
+                borderRadius: 10,
+                background: 'var(--bg-muted, #f1f5f9)',
+                border: '1px solid var(--line)',
+                marginBottom: '0.9rem',
+              }}
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={portal === 'user'}
+                className={`btn sm ${portal === 'user' ? 'pri' : ''}`}
+                onClick={() => selectPortal('user')}
+                style={{
+                  justifyContent: 'center',
+                  border: portal === 'user' ? undefined : 'none',
+                  background: portal === 'user' ? undefined : 'transparent',
+                }}
+              >
+                <GlobeIcon size={14} />
+                <span>Sign in as User</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={portal === 'admin'}
+                className={`btn sm ${portal === 'admin' ? 'pri' : ''}`}
+                onClick={() => selectPortal('admin')}
+                style={{
+                  justifyContent: 'center',
+                  border: portal === 'admin' ? undefined : 'none',
+                  background: portal === 'admin' ? undefined : 'transparent',
+                }}
+              >
+                <ShieldIcon size={14} />
+                <span>Sign in as Admin</span>
+              </button>
             </div>
 
             {m && (
@@ -175,15 +249,21 @@ function LoginForm() {
               onClick={startGoogleLogin}
               style={{
                 width: '100%',
-                marginTop: '0.4rem',
+                marginTop: '0.2rem',
                 justifyContent: 'center',
                 gap: '0.65rem',
                 fontWeight: 600,
               }}
             >
               <GoogleMark />
-              <span>Continue with Google</span>
+              <span>{portal === 'admin' ? 'Continue with Google as Admin' : 'Continue with Google as User'}</span>
             </button>
+
+            {portal === 'admin' && (
+              <div className="mut" style={{ fontSize: '0.73rem', marginTop: '0.4rem', textAlign: 'center' }}>
+                Admin Google login requires an authorized staff role or email listed in <code>ADMIN_GOOGLE_EMAILS</code>.
+              </div>
+            )}
 
             {!googleEnabled && (
               <div className="mut" style={{ fontSize: '0.74rem', marginTop: '0.4rem', textAlign: 'center' }}>
@@ -206,7 +286,12 @@ function LoginForm() {
             <input id="p" value={p} onChange={(x) => setP(x.target.value)} type="password" required autoComplete="current-password" />
 
             <button className="btn pri lg" disabled={busy} style={{ marginTop: '1.2rem', width: '100%' }}>
-              <LogInIcon size={16} /> {busy ? 'Verifying credentials…' : 'Sign in & Go to Dashboard'}
+              <LogInIcon size={16} />{' '}
+              {busy
+                ? 'Verifying credentials…'
+                : portal === 'admin'
+                  ? 'Sign in to Admin Dashboard'
+                  : 'Sign in to User Portal'}
             </button>
 
             <div style={{ marginTop: '1.35rem', paddingTop: '1rem', borderTop: '1px solid var(--line)' }}>
@@ -217,7 +302,7 @@ function LoginForm() {
                 <button
                   type="button"
                   className="btn sm"
-                  onClick={() => fillDemo('admin@gov.in', 'admin123')}
+                  onClick={() => fillDemo('admin@gov.in', 'admin123', 'admin')}
                   style={{ justifyContent: 'flex-start', textAlign: 'left' }}
                 >
                   <ShieldIcon size={14} />
@@ -229,7 +314,7 @@ function LoginForm() {
                 <button
                   type="button"
                   className="btn sm"
-                  onClick={() => fillDemo('official@gov.in', 'official123')}
+                  onClick={() => fillDemo('official@gov.in', 'official123', 'admin')}
                   style={{ justifyContent: 'flex-start', textAlign: 'left' }}
                 >
                   <UserCheckIcon size={14} />
@@ -241,7 +326,7 @@ function LoginForm() {
                 <button
                   type="button"
                   className="btn sm"
-                  onClick={() => fillDemo('reviewer@gov.in', 'reviewer123')}
+                  onClick={() => fillDemo('reviewer@gov.in', 'reviewer123', 'admin')}
                   style={{ justifyContent: 'flex-start', textAlign: 'left' }}
                 >
                   <UserCheckIcon size={14} />
@@ -253,7 +338,7 @@ function LoginForm() {
                 <button
                   type="button"
                   className="btn sm"
-                  onClick={() => fillDemo('citizen@gov.in', 'citizen123')}
+                  onClick={() => fillDemo('citizen@gov.in', 'citizen123', 'user')}
                   style={{ justifyContent: 'flex-start', textAlign: 'left' }}
                 >
                   <GlobeIcon size={14} />

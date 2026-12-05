@@ -42,9 +42,10 @@ function getFrontendOrigin(req) {
   return `${fwdProto}://${host}`;
 }
 
-function redirectLoginError(res, origin, code) {
+function redirectLoginError(res, origin, code, portal) {
   res.cookie('oauth_state', '', getSessionCookieOptions(0));
-  return res.redirect(`${origin}/login?error=${encodeURIComponent(code)}`);
+  const portalQuery = portal === 'admin' ? '&portal=admin' : portal === 'user' ? '&portal=user' : '';
+  return res.redirect(`${origin}/login?error=${encodeURIComponent(code)}${portalQuery}`);
 }
 
 export async function getSessionInfo(req, res) {
@@ -127,14 +128,15 @@ export async function logout(req, res) {
 
 export function startGoogleOAuth(req, res) {
   const origin = getFrontendOrigin(req);
+  const portal = req.query?.portal === 'admin' ? 'admin' : 'user';
   if (!env.googleClientId || !env.googleClientSecret) {
-    return res.redirect(`${origin}/login?error=google_not_configured`);
+    return redirectLoginError(res, origin, 'google_not_configured', portal);
   }
 
   const rawNext = String(req.query?.next || '');
   const safeNext = rawNext.startsWith('/') && !rawNext.startsWith('//') ? rawNext : '';
 
-  const state = signOAuthState(safeNext, origin);
+  const state = signOAuthState(safeNext, origin, portal);
   const redirectUri = `${origin}/api/auth/google/callback`;
 
   const authUrl = new URL('https://accounts.google.com/o/oauth2/v2/auth');
@@ -169,6 +171,7 @@ export async function handleGoogleCallback(req, res) {
   }
 
   const callbackOrigin = verifiedState.origin || origin;
+  const portal = verifiedState.portal === 'admin' ? 'admin' : 'user';
   const redirectUri = `${callbackOrigin}/api/auth/google/callback`;
 
   try {
@@ -190,7 +193,7 @@ export async function handleGoogleCallback(req, res) {
       const detail = tokenJson?.error ? String(tokenJson.error) : '';
       res.cookie('oauth_state', '', getSessionCookieOptions(0));
       return res.redirect(
-        `${callbackOrigin}/login?error=google_token_failed${detail ? `&detail=${encodeURIComponent(detail)}` : ''}`
+        `${callbackOrigin}/login?error=google_token_failed&portal=${portal}${detail ? `&detail=${encodeURIComponent(detail)}` : ''}`
       );
     }
 
@@ -200,35 +203,39 @@ export async function handleGoogleCallback(req, res) {
     const profile = await profileRes.json().catch(() => ({}));
 
     if (!profileRes.ok || !profile.email || profile.email_verified !== true) {
-      return redirectLoginError(res, callbackOrigin, 'email_unverified');
+      return redirectLoginError(res, callbackOrigin, 'email_unverified', portal);
     }
 
     const email = String(profile.email).trim().toLowerCase();
+    const isAllowlistedAdmin = env.adminGoogleEmails.includes(email);
     const { users } = await getCollections();
     let u = await users.findOne({ email });
 
     if (u) {
       if (u.active === false) {
         await appendAuditLog({ id: u.id, email: u.email, role: u.role }, 'LOGIN_BLOCKED_INACTIVE', u.email);
-        return redirectLoginError(res, callbackOrigin, 'account_deactivated');
+        return redirectLoginError(res, callbackOrigin, 'account_deactivated', portal);
       }
-      await users.updateOne(
-        { id: u.id },
-        {
-          $set: {
-            googleSub: u.googleSub || profile.sub,
-            authProvider: u.authProvider || 'google',
-          },
-        }
-      );
+      const updates = {
+        googleSub: u.googleSub || profile.sub,
+        authProvider: u.authProvider || 'google',
+      };
+      if (portal === 'admin' && isAllowlistedAdmin && u.role === ROLES.CITIZEN) {
+        updates.role = ROLES.SUPER_ADMIN;
+        updates.dept = 'National Digital Governance Authority';
+        u = { ...u, ...updates };
+        await appendAuditLog({ id: u.id, email: u.email, role: ROLES.SUPER_ADMIN }, 'USER_PROMOTED_ADMIN_GOOGLE', u.email);
+      }
+      await users.updateOne({ id: u.id }, { $set: updates });
     } else {
+      const assignAdmin = portal === 'admin' && isAllowlistedAdmin;
       u = {
         id: 'u-' + crypto.randomUUID().slice(0, 6),
         name: String(profile.name || email.split('@')[0]).trim(),
         email,
         password: null,
-        role: ROLES.CITIZEN,
-        dept: 'Public Citizen Account',
+        role: assignAdmin ? ROLES.SUPER_ADMIN : ROLES.CITIZEN,
+        dept: assignAdmin ? 'National Digital Governance Authority' : 'Public Citizen Account',
         active: true,
         tokenVersion: 1,
         extraPermissions: [],
@@ -237,7 +244,16 @@ export async function handleGoogleCallback(req, res) {
         createdAt: new Date().toISOString(),
       };
       await users.insertOne(u);
-      await appendAuditLog({ id: u.id, email: u.email, role: u.role }, 'USER_PROVISIONED_GOOGLE', u.email);
+      await appendAuditLog(
+        { id: u.id, email: u.email, role: u.role },
+        assignAdmin ? 'ADMIN_PROVISIONED_GOOGLE' : 'USER_PROVISIONED_GOOGLE',
+        u.email
+      );
+    }
+
+    if (portal === 'admin' && u.role === ROLES.CITIZEN) {
+      await appendAuditLog({ id: u.id, email: u.email, role: u.role }, 'GOOGLE_ADMIN_PORTAL_DENIED', u.email);
+      return redirectLoginError(res, callbackOrigin, 'admin_access_required', 'admin');
     }
 
     await appendAuditLog({ id: u.id, email: u.email, role: u.role }, 'LOGIN_SUCCESS_GOOGLE', u.email);
@@ -255,6 +271,6 @@ export async function handleGoogleCallback(req, res) {
     res.cookie('session', token, getSessionCookieOptions(maxAge));
     return res.redirect(`${callbackOrigin}${dest}`);
   } catch {
-    return redirectLoginError(res, callbackOrigin, 'google_failed');
+    return redirectLoginError(res, callbackOrigin, 'google_failed', portal);
   }
 }
