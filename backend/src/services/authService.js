@@ -43,13 +43,14 @@ function timingSafeStringEqual(a, b) {
   return crypto.timingSafeEqual(ba, bb);
 }
 
-export function getSessionCookieOptions(maxAge = SESSION_TTL_SECONDS) {
+export function getSessionCookieOptions(maxAgeSeconds = SESSION_TTL_SECONDS) {
   return {
     httpOnly: true,
     sameSite: 'lax',
     secure: env.cookieSecure,
     path: '/',
-    maxAge,
+    // Express res.cookie() expects maxAge in milliseconds
+    maxAge: Math.max(0, Number(maxAgeSeconds) || 0) * 1000,
   };
 }
 
