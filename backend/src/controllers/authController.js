@@ -21,13 +21,19 @@ import {
 } from '../services/rateLimitService.js';
 
 function getFrontendOrigin(req) {
+  if (process.env.FRONTEND_URL) {
+    return process.env.FRONTEND_URL.replace(/\/+$/, '');
+  }
+  const refOrOrigin = req.headers.origin || req.headers.referer;
+  if (refOrOrigin) {
+    try {
+      return new URL(refOrOrigin).origin;
+    } catch {}
+  }
   const fwdHost = (req.headers['x-forwarded-host'] || '').split(',')[0].trim();
   const fwdProto = (req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim();
   if (fwdHost) {
     return `${fwdProto}://${fwdHost}`;
-  }
-  if (env.frontendUrl) {
-    return env.frontendUrl;
   }
   const host = (req.headers.host || 'localhost:3000').split(',')[0].trim();
   return `${fwdProto}://${host}`;
