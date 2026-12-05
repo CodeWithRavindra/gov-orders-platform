@@ -8,8 +8,8 @@ export const env = {
   authSecret: process.env.AUTH_SECRET || 'dev-secret-change-me',
   cookieSecure: Boolean(process.env.VERCEL || process.env.COOKIE_SECURE === 'true'),
   isVercel: Boolean(process.env.VERCEL),
-  anthropicApiKey: process.env.ANTHROPIC_API_KEY || '',
-  anthropicModel: process.env.ANTHROPIC_MODEL || 'claude-sonnet-5-5',
-  googleClientId: process.env.GOOGLE_CLIENT_ID || '',
-  googleClientSecret: process.env.GOOGLE_CLIENT_SECRET || '',
+  anthropicApiKey: (process.env.ANTHROPIC_API_KEY || '').trim(),
+  anthropicModel: (process.env.ANTHROPIC_MODEL || 'claude-sonnet-5-5').trim(),
+  googleClientId: (process.env.GOOGLE_CLIENT_ID || '').trim(),
+  googleClientSecret: (process.env.GOOGLE_CLIENT_SECRET || '').trim(),
 };

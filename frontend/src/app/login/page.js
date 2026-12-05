@@ -42,10 +42,15 @@ function LoginForm() {
   const searchParams = useSearchParams();
   const nextParam = searchParams.get('next');
   const oauthErrorCode = searchParams.get('error');
+  const oauthErrorDetail = searchParams.get('detail');
 
   const [e, setE] = useState('official@gov.in');
   const [p, setP] = useState('');
-  const [m, setM] = useState(oauthErrorCode ? OAUTH_ERRORS[oauthErrorCode] || 'Sign-in error.' : '');
+  const [m, setM] = useState(
+    oauthErrorCode
+      ? `${OAUTH_ERRORS[oauthErrorCode] || 'Sign-in error.'}${oauthErrorDetail ? ` (${oauthErrorDetail})` : ''}`
+      : ''
+  );
   const [busy, setBusy] = useState(false);
   const [existingUser, setExistingUser] = useState(null);
   const [googleEnabled, setGoogleEnabled] = useState(true);
@@ -53,9 +58,9 @@ function LoginForm() {
 
   useEffect(() => {
     if (oauthErrorCode) {
-      setM(OAUTH_ERRORS[oauthErrorCode] || 'Google sign-in failed.');
+      setM(`${OAUTH_ERRORS[oauthErrorCode] || 'Google sign-in failed.'}${oauthErrorDetail ? ` (${oauthErrorDetail})` : ''}`);
     }
-  }, [oauthErrorCode]);
+  }, [oauthErrorCode, oauthErrorDetail]);
 
   useEffect(() => {
     fetch('/api/auth')

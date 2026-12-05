@@ -161,10 +161,10 @@ export async function getUserFromToken(token) {
   }
 }
 
-export function signOAuthState(nextPath = '') {
+export function signOAuthState(nextPath = '', origin = '') {
   const nonce = crypto.randomBytes(16).toString('base64url');
   const payload = Buffer.from(
-    JSON.stringify({ nonce, next: nextPath || '', exp: Date.now() + 10 * 60 * 1000 })
+    JSON.stringify({ nonce, next: nextPath || '', origin: origin || '', exp: Date.now() + 10 * 60 * 1000 })
   ).toString('base64url');
   return `${payload}.${signPayload(payload)}`;
 }

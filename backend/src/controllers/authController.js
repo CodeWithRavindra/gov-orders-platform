@@ -22,12 +22,15 @@ import {
 
 function getFrontendOrigin(req) {
   if (process.env.FRONTEND_URL) {
-    return process.env.FRONTEND_URL.replace(/\/+$/, '');
+    return process.env.FRONTEND_URL.trim().replace(/\/+$/, '');
   }
   const refOrOrigin = req.headers.origin || req.headers.referer;
   if (refOrOrigin) {
     try {
-      return new URL(refOrOrigin).origin;
+      const u = new URL(refOrOrigin);
+      if (!u.hostname.endsWith('google.com')) {
+        return u.origin;
+      }
     } catch {}
   }
   const fwdHost = (req.headers['x-forwarded-host'] || '').split(',')[0].trim();
@@ -131,7 +134,7 @@ export function startGoogleOAuth(req, res) {
   const rawNext = String(req.query?.next || '');
   const safeNext = rawNext.startsWith('/') && !rawNext.startsWith('//') ? rawNext : '';
 
-  const state = signOAuthState(safeNext);
+  const state = signOAuthState(safeNext, origin);
   const redirectUri = `${origin}/api/auth/google/callback`;
 
   const authUrl = new URL('https://accounts.google.com/o/oauth2/v2/auth');
@@ -165,7 +168,8 @@ export async function handleGoogleCallback(req, res) {
     return redirectLoginError(res, origin, 'invalid_oauth_state');
   }
 
-  const redirectUri = `${origin}/api/auth/google/callback`;
+  const callbackOrigin = verifiedState.origin || origin;
+  const redirectUri = `${callbackOrigin}/api/auth/google/callback`;
 
   try {
     const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
@@ -182,7 +186,12 @@ export async function handleGoogleCallback(req, res) {
 
     const tokenJson = await tokenRes.json().catch(() => ({}));
     if (!tokenRes.ok || !tokenJson.access_token) {
-      return redirectLoginError(res, origin, 'google_token_failed');
+      console.error('[Google OAuth token error]', tokenRes.status, tokenJson?.error, tokenJson?.error_description);
+      const detail = tokenJson?.error ? String(tokenJson.error) : '';
+      res.cookie('oauth_state', '', getSessionCookieOptions(0));
+      return res.redirect(
+        `${callbackOrigin}/login?error=google_token_failed${detail ? `&detail=${encodeURIComponent(detail)}` : ''}`
+      );
     }
 
     const profileRes = await fetch('https://openidconnect.googleapis.com/v1/userinfo', {
@@ -191,7 +200,7 @@ export async function handleGoogleCallback(req, res) {
     const profile = await profileRes.json().catch(() => ({}));
 
     if (!profileRes.ok || !profile.email || profile.email_verified !== true) {
-      return redirectLoginError(res, origin, 'email_unverified');
+      return redirectLoginError(res, callbackOrigin, 'email_unverified');
     }
 
     const email = String(profile.email).trim().toLowerCase();
@@ -201,7 +210,7 @@ export async function handleGoogleCallback(req, res) {
     if (u) {
       if (u.active === false) {
         await appendAuditLog({ id: u.id, email: u.email, role: u.role }, 'LOGIN_BLOCKED_INACTIVE', u.email);
-        return redirectLoginError(res, origin, 'account_deactivated');
+        return redirectLoginError(res, callbackOrigin, 'account_deactivated');
       }
       await users.updateOne(
         { id: u.id },
@@ -244,8 +253,8 @@ export async function handleGoogleCallback(req, res) {
 
     res.cookie('oauth_state', '', getSessionCookieOptions(0));
     res.cookie('session', token, getSessionCookieOptions(maxAge));
-    return res.redirect(`${origin}${dest}`);
+    return res.redirect(`${callbackOrigin}${dest}`);
   } catch {
-    return redirectLoginError(res, origin, 'google_failed');
+    return redirectLoginError(res, callbackOrigin, 'google_failed');
   }
 }
