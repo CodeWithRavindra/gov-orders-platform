@@ -266,7 +266,7 @@ export function DocumentPreviewClient({ orderId, initialUser }) {
                     height: 540,
                     border: '1px solid var(--line)',
                     borderRadius: 8,
-                    background: '#f8fafc',
+                    background: 'var(--surface-muted)',
                   }}
                 />
               ) : o.file ? (

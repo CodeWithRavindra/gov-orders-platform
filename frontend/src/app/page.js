@@ -1,8 +1,10 @@
 'use client';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { CATEGORIES, LANGS, STATES, fmt } from '@/lib/constants';
+import { CATEGORIES, LANGS, RTL, STATES, fmt } from '@/lib/constants';
 import { ROLES } from '@/lib/rbac';
+import { useLanguage } from '@/components/providers/LanguageProvider';
 import { PublicLayout } from '@/components/portal/PublicLayout';
 import { CategoryBadge } from '@/components/ui/Badge';
 import { EmptyState } from '@/components/ui/EmptyState';
@@ -11,20 +13,26 @@ import { CardGridSkeleton } from '@/components/ui/Skeleton';
 import { useToast } from '@/components/ui/ToastProvider';
 import {
   ArrowRightIcon,
+  BellIcon,
+  BuildingIcon,
   CheckCircleIcon,
   DashboardIcon,
+  DownloadIcon,
   FileTextIcon,
   GlobeIcon,
   LogInIcon,
   MapPinIcon,
   SearchIcon,
   ShieldIcon,
-  UploadIcon,
 } from '@/components/ui/Icons';
 
 export default function Home() {
+  const router = useRouter();
+  const { lang } = useLanguage();
   const [user, setUser] = useState(null);
   const [orders, setOrders] = useState([]);
+  const [stats, setStats] = useState(null);
+  const [announcements, setAnnouncements] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
@@ -34,13 +42,25 @@ export default function Home() {
   const load = useCallback(async () => {
     try {
       setError('');
-      const [pubRes, authRes] = await Promise.all([fetch('/api/public'), fetch('/api/auth')]);
+      const [pubRes, authRes, statsRes, annRes] = await Promise.all([
+        fetch('/api/public'),
+        fetch('/api/auth'),
+        fetch('/api/public/stats'),
+        fetch('/api/public/announcements'),
+      ]);
       if (!pubRes.ok) throw new Error('Failed to fetch published orders.');
       const data = await pubRes.json();
       setOrders(Array.isArray(data) ? data : []);
       if (authRes.ok) {
         const a = await authRes.json();
         setUser(a.user || null);
+      }
+      if (statsRes.ok) {
+        setStats(await statsRes.json());
+      }
+      if (annRes.ok) {
+        const annData = await annRes.json();
+        setAnnouncements(Array.isArray(annData?.announcements) ? annData.announcements : []);
       }
     } catch (e) {
       setError(e.message || 'Unable to load public orders.');
@@ -91,319 +111,382 @@ export default function Home() {
   }, [orders, search, category]);
 
   const dashHref = user?.role === ROLES.CITIZEN ? '/citizen' : '/dashboard';
+  const activeCategories = stats?.categories?.length ? stats.categories : CATEGORIES;
+
+  const submitGlobalSearch = (e) => {
+    e.preventDefault();
+    router.push(search.trim() ? `/search?q=${encodeURIComponent(search.trim())}` : '/search');
+  };
 
   return (
     <PublicLayout>
-      {/* Hero Landing Section */}
+      {/* Official Hero Portal Banner */}
       <section className="public-hero">
         <div className="public-hero-inner">
-          <div className="row" style={{ marginBottom: '0.9rem' }}>
+          <div className="row" style={{ marginBottom: '0.85rem' }}>
             <span className="badge navy-solid">
               <span className="live green" style={{ marginRight: '0.2rem' }} />
-              Official GovTech Publishing Platform
+              Multilingual Government Orders &amp; Circulars
             </span>
-            <span className="badge neutral">Multilingual Circulars &amp; State Gazettes</span>
+            <span className="badge neutral">13 Official Unicode Languages</span>
+            <span className="badge neutral">Live Public Gazette</span>
           </div>
 
           <div className="split-wide" style={{ alignItems: 'center', gap: '2rem' }}>
             <div>
-              <h1>Government orders in the language you read.</h1>
-              <p className="mut" style={{ maxWidth: 590, fontSize: '1rem', marginTop: '0.75rem' }}>
-                A unified enterprise portal where government departments upload official circulars, verify
-                multilingual translations with language reviewers, and broadcast verified orders live to citizens
-                across states.
+              <h1>Verified government orders in the language you read.</h1>
+              <p className="mut" style={{ maxWidth: 600, fontSize: '1rem', marginTop: '0.75rem' }}>
+                A unified digital public information portal where departments upload circulars, language reviewers
+                verify translations, and verified orders are published in regional languages across states.
               </p>
 
-              <div className="row" style={{ marginTop: '1.35rem', gap: '0.7rem' }}>
+              <div className="row" style={{ marginTop: '1.35rem', gap: '0.65rem' }}>
                 {user ? (
                   <Link href={dashHref} className="btn pri lg">
-                    <DashboardIcon size={17} /> Go to Dashboard
+                    <DashboardIcon size={17} /> Open My Dashboard
                   </Link>
                 ) : (
                   <>
-                    <Link href="/login" className="btn pri lg">
-                      <LogInIcon size={17} /> Login / Sign In
+                    <Link href="/login?portal=user" className="btn pri lg">
+                      <LogInIcon size={17} /> Citizen Sign In
                     </Link>
-                    <Link href="/signin" className="btn lg">
-                      Official Sign In <ArrowRightIcon size={15} />
+                    <Link href="/login?portal=admin" className="btn lg">
+                      <ShieldIcon size={16} /> Staff Portal
                     </Link>
                   </>
                 )}
-                <a href="#states" className="btn ghost lg">
-                  Browse State Gazettes
-                </a>
+                <Link href="/orders" className="btn ghost lg">
+                  Browse All Orders <ArrowRightIcon size={15} />
+                </Link>
               </div>
             </div>
 
-            <div className="card" style={{ background: '#fff', padding: '1.2rem 1.3rem', boxShadow: 'var(--shadow-sm)' }}>
+            <form
+              onSubmit={submitGlobalSearch}
+              className="card"
+              style={{ background: 'var(--surface)', padding: '1.25rem 1.35rem', boxShadow: 'var(--shadow-sm)' }}
+            >
               <label htmlFor="citizen-search" style={{ marginTop: 0 }}>
-                Search state gazettes or published orders
+                Search government orders, circulars, or states
               </label>
-              <div style={{ position: 'relative' }}>
-                <SearchIcon
-                  size={16}
-                  style={{ position: 'absolute', left: 11, top: '50%', transform: 'translateY(-50%)', color: 'var(--mut)' }}
-                />
-                <input
-                  id="citizen-search"
-                  type="search"
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Try Delhi, Tamil, 14/2026, Health…"
-                  style={{ paddingLeft: '2.15rem' }}
-                />
+              <div className="row" style={{ gap: '0.5rem', flexWrap: 'nowrap' }}>
+                <div style={{ position: 'relative', flex: 1 }}>
+                  <SearchIcon
+                    size={16}
+                    style={{ position: 'absolute', left: 11, top: '50%', transform: 'translateY(-50%)', color: 'var(--mut)' }}
+                  />
+                  <input
+                    id="citizen-search"
+                    type="search"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder="Order #, Delhi, Health, Tamil…"
+                    style={{ paddingLeft: '2.15rem' }}
+                  />
+                </div>
+                <button type="submit" className="btn pri">Search</button>
               </div>
-              <div className="row" style={{ marginTop: '1rem', paddingTop: '0.85rem', borderTop: '1px solid var(--line)', justifyContent: 'space-between' }}>
+
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
+                  gap: '0.5rem',
+                  marginTop: '1rem',
+                  paddingTop: '0.85rem',
+                  borderTop: '1px solid var(--line)',
+                }}
+              >
                 <div>
-                  <div className="num" style={{ fontWeight: 700, fontSize: '1.2rem', color: 'var(--navy)' }}>
-                    {orders.length}
+                  <div className="num" style={{ fontWeight: 700, fontSize: '1.15rem', color: 'var(--navy)' }}>
+                    {stats?.publishedCount ?? orders.length}
                   </div>
-                  <div className="mut" style={{ fontSize: '0.76rem' }}>Published orders</div>
+                  <div className="mut" style={{ fontSize: '0.73rem' }}>Published</div>
                 </div>
                 <div>
-                  <div className="num" style={{ fontWeight: 700, fontSize: '1.2rem', color: 'var(--navy)' }}>
-                    {STATES.length}
+                  <div className="num" style={{ fontWeight: 700, fontSize: '1.15rem', color: 'var(--navy)' }}>
+                    {stats?.statesCount ?? STATES.length}
                   </div>
-                  <div className="mut" style={{ fontSize: '0.76rem' }}>State portals</div>
+                  <div className="mut" style={{ fontSize: '0.73rem' }}>State Portals</div>
                 </div>
                 <div>
-                  <div className="num" style={{ fontWeight: 700, fontSize: '1.2rem', color: 'var(--navy)' }}>
-                    {Object.keys(LANGS).length}
+                  <div className="num" style={{ fontWeight: 700, fontSize: '1.15rem', color: 'var(--navy)' }}>
+                    {stats?.departmentsCount ?? '—'}
                   </div>
-                  <div className="mut" style={{ fontSize: '0.76rem' }}>Official languages</div>
+                  <div className="mut" style={{ fontSize: '0.73rem' }}>Departments</div>
+                </div>
+                <div>
+                  <div className="num" style={{ fontWeight: 700, fontSize: '1.15rem', color: 'var(--grn)' }}>
+                    {stats?.supportedLanguagesCount ?? Object.keys(LANGS).length}
+                  </div>
+                  <div className="mut" style={{ fontSize: '0.73rem' }}>Languages</div>
                 </div>
               </div>
-            </div>
+            </form>
           </div>
         </div>
       </section>
 
       <main className="public-container">
-        {/* Platform Capabilities Overview */}
-        <section style={{ marginBottom: '2.5rem' }}>
-          <div className="row" style={{ justifyContent: 'space-between', marginBottom: '1rem' }}>
-            <div>
-              <h2 style={{ marginBottom: 2 }}>End-to-End Publishing Workflow</h2>
-              <p className="mut" style={{ margin: 0 }}>
-                Designed for Officials, Translation Reviewers, Super Administrators, and Citizens.
-              </p>
-            </div>
-            {!user && (
-              <Link href="/login" className="btn sm">
-                Sign in to access your role dashboard <ArrowRightIcon size={14} />
-              </Link>
-            )}
+        {/* Important Announcements Section */}
+        <section style={{ marginBottom: '2.25rem' }}>
+          <div className="row" style={{ justifyContent: 'space-between', marginBottom: '0.75rem' }}>
+            <h2 style={{ margin: 0, fontSize: '1.2rem', display: 'flex', alignItems: 'center', gap: 8 }}>
+              <BellIcon size={18} style={{ color: 'var(--saffron)' }} />
+              Important Announcements &amp; Public Notices
+            </h2>
+            <Link href="/notifications" className="btn ghost sm">
+              View All Notifications <ArrowRightIcon size={14} />
+            </Link>
           </div>
 
-          <div className="kpi-grid" style={{ marginBottom: 0 }}>
-            <div className="card">
-              <div style={{ width: 34, height: 34, borderRadius: 8, background: 'var(--navy-tint)', color: 'var(--navy)', display: 'grid', placeItems: 'center', marginBottom: '0.6rem' }}>
-                <UploadIcon size={17} />
-              </div>
-              <h3 style={{ fontSize: '0.98rem', marginBottom: '0.3rem' }}>1. Document Upload &amp; OCR</h3>
-              <p className="mut" style={{ margin: 0, fontSize: '0.82rem' }}>
-                Upload digital PDFs, scanned PDFs with automatic OCR, or DOCX files with SHA-256 deduplication.
-              </p>
+          {announcements.length > 0 ? (
+            <div className="split">
+              {announcements.slice(0, 4).map((a) => (
+                <div key={a.id} className="card" style={{ borderLeft: '4px solid var(--saffron)' }}>
+                  <div className="row" style={{ justifyContent: 'space-between', marginBottom: '0.25rem' }}>
+                    <span className={`badge ${a.level === 'urgent' ? 'danger' : a.level === 'warning' ? 'warning' : 'info'}`}>
+                      {a.level || 'Notice'}
+                    </span>
+                    <span className="mut num" style={{ fontSize: '0.76rem' }}>{fmt(a.publishedAt)}</span>
+                  </div>
+                  <h3 style={{ margin: '0.2rem 0', fontSize: '1rem', color: 'var(--navy)' }}>{a.title}</h3>
+                  <p className="mut" style={{ margin: 0, fontSize: '0.86rem' }}>{a.body}</p>
+                </div>
+              ))}
             </div>
+          ) : (
+            <div className="card" style={{ borderLeft: '4px solid var(--brand-solid)', background: 'var(--surface-muted)' }}>
+              <div className="row" style={{ justifyContent: 'space-between' }}>
+                <div>
+                  <strong>Live Multilingual Publication Feed Active</strong>
+                  <div className="mut" style={{ fontSize: '0.84rem' }}>
+                    Verified orders published by departments appear automatically across state portals and citizen alert feeds.
+                  </div>
+                </div>
+                <Link href="/notifications" className="btn sm">Latest Updates</Link>
+              </div>
+            </div>
+          )}
+        </section>
 
-            <div className="card">
-              <div style={{ width: 34, height: 34, borderRadius: 8, background: 'var(--amber-soft)', color: 'var(--amber)', display: 'grid', placeItems: 'center', marginBottom: '0.6rem' }}>
-                <GlobeIcon size={17} />
-              </div>
-              <h3 style={{ fontSize: '0.98rem', marginBottom: '0.3rem' }}>2. Multilingual Review</h3>
-              <p className="mut" style={{ margin: 0, fontSize: '0.82rem' }}>
-                Assigned language reviewers verify, edit, approve, or reject regional translations side by side.
+        {/* Browse by Category */}
+        <section style={{ marginBottom: '2.4rem' }}>
+          <div className="row" style={{ justifyContent: 'space-between', marginBottom: '0.75rem' }}>
+            <div>
+              <h2 style={{ margin: 0, fontSize: '1.25rem' }}>Browse by Document Category</h2>
+              <p className="mut" style={{ margin: '0.15rem 0 0' }}>
+                Explore circulars, resolutions, welfare notices, and policy documents
               </p>
             </div>
+            <Link href="/categories" className="btn ghost sm">
+              All Categories <ArrowRightIcon size={14} />
+            </Link>
+          </div>
 
-            <div className="card">
-              <div style={{ width: 34, height: 34, borderRadius: 8, background: 'var(--navy-tint)', color: 'var(--navy)', display: 'grid', placeItems: 'center', marginBottom: '0.6rem' }}>
-                <ShieldIcon size={17} />
-              </div>
-              <h3 style={{ fontSize: '0.98rem', marginBottom: '0.3rem' }}>3. RBAC Governance</h3>
-              <p className="mut" style={{ margin: 0, fontSize: '0.82rem' }}>
-                Server-verified sessions and separation of duties ensure only authorized publishers release orders.
-              </p>
-            </div>
-
-            <div className="card">
-              <div style={{ width: 34, height: 34, borderRadius: 8, background: 'var(--grn-soft)', color: 'var(--grn)', display: 'grid', placeItems: 'center', marginBottom: '0.6rem' }}>
-                <CheckCircleIcon size={17} />
-              </div>
-              <h3 style={{ fontSize: '0.98rem', marginBottom: '0.3rem' }}>4. Live State Gazette</h3>
-              <p className="mut" style={{ margin: 0, fontSize: '0.82rem' }}>
-                Published orders stream instantly via SSE to state pages with print-ready views and PDF downloads.
-              </p>
-            </div>
+          <div className="chips">
+            {activeCategories.map((c) => {
+              const count = stats?.categoryCounts?.[c] ?? 0;
+              return (
+                <Link
+                  key={c}
+                  href={`/orders?category=${encodeURIComponent(c)}`}
+                  className="chip"
+                  style={{ padding: '0.45rem 0.9rem' }}
+                >
+                  <span>{c}</span>
+                  <span className="badge neutral num" style={{ padding: '0.05rem 0.4rem' }}>{count}</span>
+                </Link>
+              );
+            })}
           </div>
         </section>
 
-        {/* State Directory */}
-        <section id="states">
+        {/* State Portals Directory */}
+        <section id="states" style={{ marginBottom: '2.6rem' }}>
           <div className="row" style={{ justifyContent: 'space-between', marginBottom: '1rem' }}>
             <div>
-              <h2 style={{ marginBottom: 2 }}>Select State or Territory</h2>
-              <p className="mut" style={{ margin: 0 }}>
-                Browse orders published in your state&apos;s official regional languages.
+              <h2 style={{ fontSize: '1.35rem', margin: 0 }}>State &amp; UT Gazette Portals</h2>
+              <p className="mut" style={{ margin: '0.2rem 0 0' }}>
+                Select a state portal to read verified government orders in official regional languages
               </p>
             </div>
-            <span className="mut num">{filteredStates.length} of {STATES.length} portals</span>
+            <Link href="/states" className="btn ghost sm">
+              View All States <ArrowRightIcon size={14} />
+            </Link>
+          </div>
+
+          <div className="state-grid">
+            {filteredStates.map((s) => {
+              const count = stats?.stateCounts?.[s.code] ?? orders.filter((o) => o.states.includes(s.code)).length;
+              return (
+                <Link className="state-card" key={s.code} href={`/state/${s.code}`}>
+                  <div className="row" style={{ justifyContent: 'space-between' }}>
+                    <span className="row" style={{ gap: '0.45rem' }}>
+                      <MapPinIcon size={16} style={{ color: 'var(--gov-blue)' }} />
+                      <strong style={{ fontSize: '1rem', color: 'var(--navy)' }}>{s.name}</strong>
+                    </span>
+                    <span className="badge neutral">{s.code}</span>
+                  </div>
+                  <div className="mut" style={{ fontSize: '0.82rem' }}>
+                    {s.langs.map((l) => LANGS[l]).join(' · ')}
+                  </div>
+                  <div className="row" style={{ justifyContent: 'space-between', marginTop: 'auto', paddingTop: '0.35rem' }}>
+                    <span className="num" style={{ fontSize: '0.82rem', fontWeight: 600, color: count ? 'var(--grn)' : 'var(--mut)' }}>
+                      {count} published order{count === 1 ? '' : 's'}
+                    </span>
+                    <span style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--navy)', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                      Open portal <ArrowRightIcon size={13} />
+                    </span>
+                  </div>
+                </Link>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* Recently Published Orders */}
+        <section id="gazette" style={{ marginBottom: '2.5rem' }}>
+          <div className="row" style={{ justifyContent: 'space-between', marginBottom: '1rem' }}>
+            <div>
+              <h2 style={{ fontSize: '1.35rem', margin: 0 }}>Recently Published Orders</h2>
+              <p className="mut" style={{ margin: '0.2rem 0 0' }}>
+                Verified documents approved by department and language reviewers
+              </p>
+            </div>
+            <div className="chips">
+              {['All', ...CATEGORIES.slice(0, 5)].map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  className={`chip ${category === c ? 'on' : ''}`}
+                  onClick={() => setCategory(c)}
+                >
+                  {c}
+                </button>
+              ))}
+            </div>
           </div>
 
           {loading ? (
-            <CardGridSkeleton count={8} />
+            <CardGridSkeleton count={4} />
           ) : error ? (
-            <ErrorState title="Could not load state directory" message={error} onRetry={load} />
-          ) : !filteredStates.length ? (
+            <ErrorState title="Could not load public orders" message={error} onRetry={load} />
+          ) : !filteredOrders.length ? (
             <EmptyState
-              icon={<MapPinIcon size={22} />}
-              title="No matching state portals"
-              description="No state or language matched your search query."
+              icon={<FileTextIcon size={22} />}
+              title={orders.length ? 'No orders match this search or category' : 'No published orders yet'}
+              description={
+                orders.length
+                  ? 'Clear your search query or choose All categories to view all published gazettes.'
+                  : 'Authorized officials can upload orders in the Staff Dashboard; once approved by reviewers and published, they appear here.'
+              }
               action={
-                <button type="button" className="btn" onClick={() => setSearch('')}>
-                  Reset search
-                </button>
+                orders.length ? (
+                  <button type="button" className="btn" onClick={() => { setSearch(''); setCategory('All'); }}>
+                    Reset Filters
+                  </button>
+                ) : (
+                  <Link href="/login?portal=admin" className="btn pri">Go to Staff Login</Link>
+                )
               }
             />
           ) : (
-            <div className="state-grid">
-              {filteredStates.map((s) => {
-                const count = orders.filter((o) => o.states.includes(s.code)).length;
+            <div className="split">
+              {filteredOrders.slice(0, 8).map((o) => {
+                const v =
+                  o.versions?.[lang] ||
+                  o.versions?.en ||
+                  o.versions?.[o.sourceLanguage] ||
+                  Object.values(o.versions || {})[0];
+                const isRtl = RTL.includes(lang) && Boolean(o.versions?.[lang]);
                 return (
-                  <Link key={s.code} href={`/state/${s.code}`} className="state-card">
+                  <div className="card card-hover" key={o.id} style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
                     <div className="row" style={{ justifyContent: 'space-between' }}>
-                      <span className="badge neutral num">{s.code}</span>
-                      <span className="mut num" style={{ fontSize: '0.78rem', fontWeight: 600 }}>
-                        {count} {count === 1 ? 'order' : 'orders'}
+                      <span className="row" style={{ gap: '0.45rem' }}>
+                        <CategoryBadge category={o.category} />
+                        <span className="mut num" style={{ fontSize: '0.8rem', fontWeight: 700 }}>{o.number}</span>
+                      </span>
+                      <span className="badge published">
+                        <CheckCircleIcon size={12} /> Verified
                       </span>
                     </div>
-                    <div>
-                      <h3 style={{ margin: 0, fontSize: '1.05rem', color: 'var(--navy)' }}>{s.name}</h3>
-                      <div className="chips" style={{ marginTop: '0.45rem' }}>
-                        {s.langs.map((l) => (
-                          <span key={l} className="badge" style={{ fontSize: '0.72rem' }}>
-                            {LANGS[l]}
-                          </span>
+
+                    <Link href={`/orders/${o.id}`}>
+                      <h3
+                        className="serif"
+                        style={{ margin: 0, fontSize: '1.08rem', color: 'var(--navy)' }}
+                        dir={isRtl ? 'rtl' : 'ltr'}
+                      >
+                        {v?.title}
+                      </h3>
+                    </Link>
+
+                    <div className="mut" style={{ fontSize: '0.82rem' }}>
+                      {o.department} · Published {fmt(o.publishedAt)}
+                    </div>
+
+                    <p className="mut" style={{ margin: 0, fontSize: '0.86rem', lineHeight: 1.55 }} dir={isRtl ? 'rtl' : 'ltr'}>
+                      {(o.description || v?.text || '').slice(0, 165)}
+                      {(o.description || v?.text || '').length > 165 ? '…' : ''}
+                    </p>
+
+                    <div className="row" style={{ justifyContent: 'space-between', marginTop: 'auto', paddingTop: '0.65rem', borderTop: '1px solid var(--line)' }}>
+                      <div className="chips">
+                        {(o.states || []).slice(0, 4).map((c) => (
+                          <Link key={c} href={`/state/${c}`} className="badge">{c}</Link>
                         ))}
+                        <span className="mut" style={{ fontSize: '0.76rem' }}>
+                          <GlobeIcon size={12} style={{ verticalAlign: -2, marginRight: 3 }} />
+                          {Object.keys(o.versions || {}).length} langs
+                        </span>
+                      </div>
+                      <div className="row" style={{ gap: '0.4rem' }}>
+                        {o.file && (
+                          <a href={`/api/public/${o.id}/file?disposition=attachment`} className="btn sm" aria-label={`Download original ${o.number}`}>
+                            <DownloadIcon size={13} />
+                          </a>
+                        )}
+                        <Link href={`/orders/${o.id}`} className="btn pri sm">
+                          View Order <ArrowRightIcon size={13} />
+                        </Link>
                       </div>
                     </div>
-                  </Link>
+                  </div>
                 );
               })}
             </div>
           )}
         </section>
 
-        {/* Latest Published Orders */}
-        <section id="gazette" style={{ marginTop: '2.75rem' }}>
-          <div className="row" style={{ justifyContent: 'space-between', marginBottom: '1rem' }}>
-            <div>
-              <h2 style={{ marginBottom: 2 }}>
-                <span className="live green" />
-                Latest Published Gazettes
-              </h2>
-              <p className="mut" style={{ margin: 0 }}>
-                Real-time stream of verified orders across all states.
-              </p>
-            </div>
-            <div className="chips">
-              {['All', ...CATEGORIES].map((cat) => (
-                <button
-                  key={cat}
-                  type="button"
-                  className={`chip ${category === cat ? 'on' : ''}`}
-                  onClick={() => setCategory(cat)}
-                >
-                  {cat}
-                </button>
-              ))}
+        {/* Citizen & Staff Portal Access Section */}
+        <section className="split">
+          <div className="card" style={{ borderTop: '3px solid var(--grn)' }}>
+            <h3 style={{ color: 'var(--navy)', marginBottom: '0.35rem' }}>For Citizens &amp; Researchers</h3>
+            <p className="mut" style={{ marginTop: 0 }}>
+              Bookmark circulars into folders, configure state &amp; category alerts, read translations side-by-side, listen
+              aloud in regional voices, and track enquiries.
+            </p>
+            <div className="row">
+              <Link href="/login?portal=user" className="btn ok sm">Citizen Sign In</Link>
+              <Link href="/orders" className="btn sm">Explore All Orders</Link>
+              <Link href="/departments" className="btn ghost sm">
+                <BuildingIcon size={14} /> Departments
+              </Link>
             </div>
           </div>
 
-          {loading ? (
-            <CardGridSkeleton count={3} />
-          ) : !filteredOrders.length ? (
-            <EmptyState
-              icon={<FileTextIcon size={22} />}
-              title={orders.length ? 'No orders match your filter' : 'Nothing published yet'}
-              description={
-                orders.length
-                  ? 'Try clearing your search or selecting a different document category.'
-                  : 'Orders appear here instantaneously the moment an authorized publisher releases them.'
-              }
-              action={
-                orders.length ? (
-                  <button
-                    type="button"
-                    className="btn"
-                    onClick={() => {
-                      setSearch('');
-                      setCategory('All');
-                    }}
-                  >
-                    Clear filters
-                  </button>
-                ) : null
-              }
-            />
-          ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
-              {filteredOrders.slice(0, 8).map((o) => (
-                <article key={o.id} className="card card-hover">
-                  <div className="row" style={{ justifyContent: 'space-between', marginBottom: '0.45rem' }}>
-                    <div className="row" style={{ gap: '0.5rem' }}>
-                      <CategoryBadge category={o.category} />
-                      <span className="mut num" style={{ fontWeight: 600 }}>
-                        {o.number}
-                      </span>
-                      <span className="mut">· {o.department}</span>
-                    </div>
-                    <span className="mut num" style={{ fontSize: '0.8rem' }}>
-                      Published {fmt(o.publishedAt)}
-                    </span>
-                  </div>
-
-                  {(() => {
-                    const preview =
-                      o.versions?.en ||
-                      o.versions?.[o.sourceLanguage] ||
-                      Object.values(o.versions || {})[0];
-                    return (
-                      <>
-                        <h3 className="serif" style={{ fontSize: '1.15rem', color: 'var(--navy)', marginBottom: '0.4rem' }}>
-                          {preview?.title}
-                        </h3>
-
-                        <p className="mut" style={{ margin: '0 0 0.75rem', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
-                          {preview?.text}
-                        </p>
-                      </>
-                    );
-                  })()}
-
-                  <div className="row" style={{ justifyContent: 'space-between' }}>
-                    <div className="chips">
-                      {o.states.map((c) => (
-                        <Link key={c} className="badge" href={`/state/${c}`}>
-                          {STATES.find((s) => s.code === c)?.name || c}
-                        </Link>
-                      ))}
-                      <span className="mut" style={{ fontSize: '0.78rem', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                        <GlobeIcon size={13} />
-                        {Object.keys(o.versions || {}).map((l) => LANGS[l] || l).join(', ')}
-                      </span>
-                    </div>
-
-                    {o.states[0] && (
-                      <Link href={`/state/${o.states[0]}`} className="btn sm">
-                        Read in Gazette
-                      </Link>
-                    )}
-                  </div>
-                </article>
-              ))}
+          <div className="card" style={{ borderTop: '3px solid var(--saffron)' }}>
+            <h3 style={{ color: 'var(--navy)', marginBottom: '0.35rem' }}>For Government Departments &amp; Reviewers</h3>
+            <p className="mut" style={{ marginTop: 0 }}>
+              Authorized officials and language reviewers manage uploads, OCR extraction, translation review, audit trails,
+              and verified public gazette releases.
+            </p>
+            <div className="row">
+              <Link href="/login?portal=admin" className="btn pri sm">Staff Sign In</Link>
+              <Link href="/help" className="btn sm">Platform Guide</Link>
             </div>
-          )}
+          </div>
         </section>
       </main>
     </PublicLayout>

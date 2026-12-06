@@ -331,7 +331,17 @@ export function ReviewOrderClient({ orderId, initialUser }) {
               </div>
 
               <div className="row" style={{ gap: '0.6rem' }}>
-                {!pub && canRequestPub && u?.role === ROLES.GOVERNMENT_OFFICIAL && (
+                {o.status === 'draft' && (
+                  <button
+                    type="button"
+                    className="btn pri"
+                    disabled={busy}
+                    onClick={() => act('submit_draft')}
+                  >
+                    Submit Draft &amp; Translate
+                  </button>
+                )}
+                {!pub && o.status !== 'archived' && o.status !== 'draft' && canRequestPub && u?.role === ROLES.GOVERNMENT_OFFICIAL && (
                   <button
                     type="button"
                     className="btn"
@@ -342,31 +352,56 @@ export function ReviewOrderClient({ orderId, initialUser }) {
                   </button>
                 )}
 
-                {pub ? (
+                {o.status === 'archived' ? (
                   canUnpublish && (
-                    <button
-                      type="button"
-                      className="btn danger"
-                      disabled={busy}
-                      onClick={() =>
-                        setConfirmState({
-                          title: 'Unpublish this government order?',
-                          description:
-                            'This order will immediately be removed from public state gazette portals and returned to review.',
-                          confirmLabel: 'Unpublish order',
-                          variant: 'danger',
-                          action: 'unpublish',
-                        })
-                      }
-                    >
-                      Unpublish
+                    <button type="button" className="btn" disabled={busy} onClick={() => act('restore')}>
+                      Restore to Review
                     </button>
+                  )
+                ) : pub ? (
+                  canUnpublish && (
+                    <>
+                      <button
+                        type="button"
+                        className="btn danger"
+                        disabled={busy}
+                        onClick={() =>
+                          setConfirmState({
+                            title: 'Unpublish this government order?',
+                            description:
+                              'This order will immediately be removed from public state gazette portals and returned to review.',
+                            confirmLabel: 'Unpublish order',
+                            variant: 'danger',
+                            action: 'unpublish',
+                          })
+                        }
+                      >
+                        Unpublish
+                      </button>
+                      <button
+                        type="button"
+                        className="btn"
+                        disabled={busy}
+                        onClick={() =>
+                          setConfirmState({
+                            title: 'Archive this government order?',
+                            description:
+                              'Archiving removes this order from public gazettes and moves it to archived status.',
+                            confirmLabel: 'Archive order',
+                            variant: 'danger',
+                            action: 'archive',
+                          })
+                        }
+                      >
+                        Archive
+                      </button>
+                    </>
                   )
                 ) : (
                   <button
                     type="button"
                     className="btn ok"
-                    disabled={busy || appr < totalLangs || !pubEval.allowed || o.processingStatus === 'failed'}
+                    disabled={busy || o.status === 'draft' || appr < totalLangs || !pubEval.allowed || o.processingStatus === 'failed'}
                     title={!pubEval.allowed ? pubEval.reason : appr < totalLangs ? 'Approve all languages first' : ''}
                     onClick={() =>
                       setConfirmState({
@@ -451,10 +486,10 @@ export function ReviewOrderClient({ orderId, initialUser }) {
                         style={{
                           background:
                             lt?.status === 'approved'
-                              ? '#22c55e'
+                              ? 'var(--grn)'
                               : lt?.status === 'failed' || lt?.status === 'rejected'
-                              ? '#ef4444'
-                              : '#f59e0b',
+                              ? 'var(--red-bright)'
+                              : 'var(--saffron)',
                         }}
                       />
                     </button>
@@ -675,7 +710,7 @@ export function ReviewOrderClient({ orderId, initialUser }) {
                         <div className="mut" style={{ fontSize: '0.72rem', marginBottom: 4 }}>Source</div>
                         <div style={{ whiteSpace: 'pre-wrap', fontFamily: 'var(--font-serif)' }}>{p.source}</div>
                       </div>
-                      <div style={{ background: '#fff', padding: '0.75rem', borderRadius: 8, border: '1px solid var(--line)' }} dir={RTL.includes(lang) ? 'rtl' : 'ltr'}>
+                      <div style={{ background: 'var(--surface)', padding: '0.75rem', borderRadius: 8, border: '1px solid var(--line)' }} dir={RTL.includes(lang) ? 'rtl' : 'ltr'}>
                         <div className="mut" style={{ fontSize: '0.72rem', marginBottom: 4 }}>
                           Translation ({p.provider || 'Provider'})
                         </div>

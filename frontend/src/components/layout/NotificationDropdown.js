@@ -100,12 +100,12 @@ export function NotificationDropdown({ orders = [], liveEvents = [] }) {
               padding: '0 4px',
               borderRadius: 99,
               background: 'var(--red-bright)',
-              color: '#fff',
+              color: '#FFFFFF',
               fontSize: '0.68rem',
               fontWeight: 700,
               display: 'grid',
               placeItems: 'center',
-              border: '2px solid #fff',
+              border: '2px solid var(--surface)',
             }}
           >
             {unread > 9 ? '9+' : unread}
@@ -167,7 +167,7 @@ export function NotificationDropdown({ orders = [], liveEvents = [] }) {
                       gap: '0.65rem',
                       padding: '0.75rem 1rem',
                       borderBottom: '1px solid var(--line)',
-                      background: isRead ? '#fff' : '#f8fafc',
+                      background: isRead ? 'var(--surface)' : 'var(--surface-muted)',
                     }}
                   >
                     {n.type === 'failed' ? (

@@ -174,6 +174,9 @@ async function ensureIndexesAndSeed(database) {
     database.collection('users').createIndex({ id: 1 }, { unique: true }),
     database.collection('orders').createIndex({ id: 1 }, { unique: true }),
     database.collection('orders').createIndex({ status: 1, publishedAt: -1 }),
+    database.collection('orders').createIndex({ status: 1, category: 1, publishedAt: -1 }),
+    database.collection('orders').createIndex({ status: 1, department: 1, publishedAt: -1 }),
+    database.collection('orders').createIndex({ status: 1, states: 1, publishedAt: -1 }),
     database.collection('orders').createIndex({ 'file.sha256': 1 }, { sparse: true }),
     database.collection('sessions').createIndex({ sid: 1 }, { unique: true }),
     database.collection('sessions').createIndex({ exp: 1 }),
@@ -183,15 +186,25 @@ async function ensureIndexesAndSeed(database) {
     database.collection('translationJobs').createIndex({ id: 1 }, { unique: true }),
     database.collection('translationJobs').createIndex({ orderId: 1, createdAt: -1 }),
     database.collection('auditLogs').createIndex({ at: -1 }),
+    database.collection('feedback').createIndex({ id: 1 }, { unique: true }),
+    database.collection('feedback').createIndex({ orderId: 1, createdAt: -1 }),
+    database.collection('feedback').createIndex({ status: 1, createdAt: -1 }),
+    database.collection('enquiries').createIndex({ id: 1 }, { unique: true }),
+    database.collection('enquiries').createIndex({ refCode: 1 }, { unique: true }),
+    database.collection('enquiries').createIndex({ createdAt: -1 }),
+    database.collection('announcements').createIndex({ id: 1 }, { unique: true }),
+    database.collection('announcements').createIndex({ active: 1, publishedAt: -1 }),
   ]);
 
-  const usersCol = database.collection('users');
-  for (const def of seedUsers()) {
-    await usersCol.updateOne(
-      { email: def.email },
-      { $setOnInsert: { ...def, role: normalizeRole(def.role) } },
-      { upsert: true }
-    );
+  if (env.enableDemoAccounts) {
+    const usersCol = database.collection('users');
+    for (const def of seedUsers()) {
+      await usersCol.updateOne(
+        { email: def.email },
+        { $setOnInsert: { ...def, role: normalizeRole(def.role) } },
+        { upsert: true }
+      );
+    }
   }
 
   await database.collection('config').updateOne(

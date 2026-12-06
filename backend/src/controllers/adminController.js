@@ -1,7 +1,8 @@
 import crypto from 'crypto';
+import { escapeRegex } from '../config/constants.js';
 import { appendAuditLog, getCollections, getSystemConfig } from '../models/collections.js';
 import { hashPassword, revokeUserSessions, sanitizeUser } from '../services/authService.js';
-import { PERMISSIONS, VALID_ROLES, normalizeRole } from '../services/rbacService.js';
+import { PERMISSIONS, ROLES, VALID_ROLES, normalizeRole } from '../services/rbacService.js';
 
 export async function listUsersAndLogs(_req, res) {
   const { users, auditLogs } = await getCollections();
@@ -225,6 +226,9 @@ export async function updateSettings(req, res) {
   if (Array.isArray(b.enabledLanguages)) {
     updates.enabledLanguages = b.enabledLanguages.map((x) => String(x).trim()).filter(Boolean);
   }
+  if (Array.isArray(b.categories)) {
+    updates.categories = b.categories.map((x) => String(x).trim()).filter(Boolean);
+  }
   if (typeof b.sessionTimeoutHours === 'number' && b.sessionTimeoutHours >= 1 && b.sessionTimeoutHours <= 72) {
     updates.sessionTimeoutHours = b.sessionTimeoutHours;
   }
@@ -237,4 +241,259 @@ export async function updateSettings(req, res) {
   await appendAuditLog(req.user, 'SETTINGS_UPDATED', 'system-config');
   const next = await getSystemConfig();
   res.json({ config: next });
+}
+
+export async function getAnalytics(_req, res) {
+  const { orders, users, translationJobs, feedback, enquiries, auditLogs } = await getCollections();
+  const [orderDocs, userDocs, jobsDocs, openFeedbackCount, openEnquiriesCount, recentActivity] =
+    await Promise.all([
+      orders.find().toArray(),
+      users.find({ role: ROLES.TRANSLATION_REVIEWER }).toArray(),
+      translationJobs.find({ status: { $in: ['failed', 'partial_failed'] } }).sort({ createdAt: -1 }).limit(10).toArray(),
+      feedback.countDocuments({ status: { $in: ['open', 'in_review'] } }),
+      enquiries.countDocuments({ status: { $in: ['received', 'in_progress'] } }),
+      auditLogs.find().sort({ at: -1 }).limit(15).toArray(),
+    ]);
+
+  const byStatus = { draft: 0, extracted: 0, extraction_failed: 0, review: 0, published: 0, archived: 0 };
+  const byDepartment = {};
+  const byState = {};
+  const translationStats = { total: 0, approved: 0, pending: 0, rejected: 0, failed: 0 };
+  let pendingPublicationRequests = 0;
+
+  for (const o of orderDocs) {
+    byStatus[o.status] = (byStatus[o.status] || 0) + 1;
+    if (o.publicationRequested && o.status !== 'published') pendingPublicationRequests++;
+    if (o.department) {
+      byDepartment[o.department] = byDepartment[o.department] || { total: 0, published: 0 };
+      byDepartment[o.department].total++;
+      if (o.status === 'published') byDepartment[o.department].published++;
+    }
+    for (const st of o.states || []) {
+      byState[st] = byState[st] || { total: 0, published: 0 };
+      byState[st].total++;
+      if (o.status === 'published') byState[st].published++;
+    }
+    for (const l of o.languages || []) {
+      const tr = o.translations?.[l];
+      translationStats.total++;
+      if (tr?.status === 'approved') translationStats.approved++;
+      else if (tr?.status === 'rejected') translationStats.rejected++;
+      else if (tr?.status === 'failed') translationStats.failed++;
+      else translationStats.pending++;
+    }
+  }
+
+  const reviewerWorkload = userDocs.map((rev) => {
+    const assigned = orderDocs.filter((o) => o.assignedReviewerId === rev.id && o.status !== 'archived');
+    const pendingOrders = assigned.filter((o) => o.status !== 'published').length;
+    return {
+      id: rev.id,
+      name: rev.name,
+      email: rev.email,
+      assignedTotal: assigned.length,
+      pendingOrders,
+    };
+  });
+
+  const completionPercent = translationStats.total
+    ? Math.round((translationStats.approved / translationStats.total) * 100)
+    : 100;
+
+  res.json({
+    totalOrders: orderDocs.length,
+    byStatus,
+    byDepartment,
+    byState,
+    translationStats: { ...translationStats, completionPercent },
+    pendingApprovals: translationStats.pending,
+    pendingPublicationRequests,
+    failedJobsCount: jobsDocs.length + (byStatus.extraction_failed || 0),
+    failedJobs: jobsDocs,
+    openFeedbackCount,
+    openEnquiriesCount,
+    reviewerWorkload,
+    recentActivity,
+  });
+}
+
+export async function listAdminFeedback(req, res) {
+  const status = String(req.query?.status || '').trim();
+  const { feedback } = await getCollections();
+  const filter = status && status !== 'all' ? { status } : {};
+  const items = await feedback.find(filter).sort({ createdAt: -1 }).limit(100).toArray();
+  res.json({ items });
+}
+
+export async function updateAdminFeedback(req, res) {
+  const id = String(req.params.id || '').trim();
+  const b = req.body || {};
+  const allowedStatuses = new Set(['open', 'in_review', 'resolved', 'dismissed']);
+  if (!allowedStatuses.has(b.status)) {
+    return res.status(400).json({ error: 'Invalid feedback status.' });
+  }
+
+  const { feedback } = await getCollections();
+  const existing = await feedback.findOne({ id });
+  if (!existing) return res.status(404).json({ error: 'Feedback item not found.' });
+
+  const now = new Date().toISOString();
+  await feedback.updateOne(
+    { id },
+    {
+      $set: {
+        status: b.status,
+        adminNotes: String(b.adminNotes ?? existing.adminNotes ?? '').trim().slice(0, 1500),
+        reviewedBy: req.user.name,
+        reviewedAt: now,
+        updatedAt: now,
+      },
+    }
+  );
+  await appendAuditLog(req.user, 'FEEDBACK_UPDATED', id, `${existing.orderNumber}: ${b.status}`);
+  res.json({ item: await feedback.findOne({ id }) });
+}
+
+export async function listAdminEnquiries(req, res) {
+  const status = String(req.query?.status || '').trim();
+  const { enquiries } = await getCollections();
+  const filter = status && status !== 'all' ? { status } : {};
+  const items = await enquiries.find(filter).sort({ createdAt: -1 }).limit(100).toArray();
+  res.json({ items });
+}
+
+export async function updateAdminEnquiry(req, res) {
+  const id = String(req.params.id || '').trim();
+  const b = req.body || {};
+  const allowedStatuses = new Set(['received', 'in_progress', 'resolved', 'closed']);
+  if (!allowedStatuses.has(b.status)) {
+    return res.status(400).json({ error: 'Invalid enquiry status.' });
+  }
+
+  const { enquiries } = await getCollections();
+  const existing = await enquiries.findOne({ id });
+  if (!existing) return res.status(404).json({ error: 'Enquiry not found.' });
+
+  const now = new Date().toISOString();
+  await enquiries.updateOne(
+    { id },
+    {
+      $set: {
+        status: b.status,
+        resolutionNote: String(b.resolutionNote ?? existing.resolutionNote ?? '').trim().slice(0, 1500),
+        updatedBy: req.user.name,
+        updatedAt: now,
+      },
+    }
+  );
+  await appendAuditLog(req.user, 'ENQUIRY_UPDATED', existing.refCode, b.status);
+  res.json({ item: await enquiries.findOne({ id }) });
+}
+
+export async function listAdminAnnouncements(_req, res) {
+  const { announcements } = await getCollections();
+  const items = await announcements.find().sort({ publishedAt: -1 }).limit(50).toArray();
+  res.json({ items });
+}
+
+export async function createAnnouncement(req, res) {
+  const b = req.body || {};
+  const title = String(b.title || '').trim();
+  const body = String(b.body || '').trim();
+  const level = ['info', 'warning', 'urgent'].includes(b.level) ? b.level : 'info';
+  if (title.length < 4 || body.length < 10) {
+    return res.status(400).json({ error: 'Announcement title (min 4 chars) and message (min 10 chars) are required.' });
+  }
+
+  const now = new Date().toISOString();
+  const item = {
+    id: 'ann-' + crypto.randomUUID().slice(0, 8),
+    title: title.slice(0, 200),
+    body: body.slice(0, 2000),
+    level,
+    pinned: Boolean(b.pinned),
+    active: b.active !== false,
+    linkUrl: String(b.linkUrl || '').trim().slice(0, 300),
+    createdBy: req.user.name,
+    publishedAt: now,
+    updatedAt: now,
+  };
+
+  const { announcements } = await getCollections();
+  await announcements.insertOne(item);
+  await appendAuditLog(req.user, 'ANNOUNCEMENT_CREATED', item.id, item.title);
+  res.status(201).json({ item });
+}
+
+export async function updateAnnouncement(req, res) {
+  const id = String(req.params.id || '').trim();
+  const b = req.body || {};
+  const { announcements } = await getCollections();
+  const existing = await announcements.findOne({ id });
+  if (!existing) return res.status(404).json({ error: 'Announcement not found.' });
+
+  const updates = { updatedAt: new Date().toISOString() };
+  if (typeof b.active === 'boolean') updates.active = b.active;
+  if (typeof b.pinned === 'boolean') updates.pinned = b.pinned;
+  if (b.title) updates.title = String(b.title).trim().slice(0, 200);
+  if (b.body) updates.body = String(b.body).trim().slice(0, 2000);
+
+  await announcements.updateOne({ id }, { $set: updates });
+  await appendAuditLog(req.user, 'ANNOUNCEMENT_UPDATED', id);
+  res.json({ item: await announcements.findOne({ id }) });
+}
+
+export async function deleteAnnouncement(req, res) {
+  const id = String(req.params.id || '').trim();
+  const { announcements } = await getCollections();
+  const resDel = await announcements.deleteOne({ id });
+  if (!resDel.deletedCount) return res.status(404).json({ error: 'Announcement not found.' });
+  await appendAuditLog(req.user, 'ANNOUNCEMENT_DELETED', id);
+  res.json({ ok: true });
+}
+
+function csvSafeCell(val) {
+  let s = String(val ?? '').replace(/\r?\n/g, ' ');
+  if (/^[=+\-@]/.test(s)) s = `'${s}`;
+  return `"${s.replace(/"/g, '""')}"`;
+}
+
+export async function queryAuditLogs(req, res) {
+  const action = String(req.query?.action || '').trim();
+  const actor = String(req.query?.actor || '').trim();
+  const from = String(req.query?.from || '').trim();
+  const to = String(req.query?.to || '').trim();
+  const format = String(req.query?.format || 'json').toLowerCase();
+  const limit = Math.min(500, Math.max(10, Number(req.query?.limit) || 150));
+
+  const filter = {};
+  if (action && action !== 'all') filter.action = new RegExp(escapeRegex(action), 'i');
+  if (actor) filter.actorEmail = new RegExp(escapeRegex(actor), 'i');
+  if (from || to) {
+    filter.at = {};
+    if (from) filter.at.$gte = from;
+    if (to) filter.at.$lte = `${to}T23:59:59.999Z`;
+  }
+
+  const { auditLogs } = await getCollections();
+  const logs = await auditLogs.find(filter).sort({ at: -1 }).limit(limit).toArray();
+
+  if (format === 'csv') {
+    const header = ['Timestamp', 'Actor Email', 'Role', 'Action', 'Target', 'Details'].join(',');
+    const rows = logs.map((l) =>
+      [
+        csvSafeCell(l.at),
+        csvSafeCell(l.actorEmail),
+        csvSafeCell(l.actorRole),
+        csvSafeCell(l.action),
+        csvSafeCell(l.target),
+        csvSafeCell(l.details),
+      ].join(',')
+    );
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="bharat_orders_audit_logs.csv"');
+    return res.send([header, ...rows].join('\n'));
+  }
+
+  res.json({ logs });
 }

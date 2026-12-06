@@ -15,6 +15,9 @@ export async function getCollections() {
     glossary: db.collection('glossary'),
     translationMemory: db.collection('translationMemory'),
     translationJobs: db.collection('translationJobs'),
+    feedback: db.collection('feedback'),
+    enquiries: db.collection('enquiries'),
+    announcements: db.collection('announcements'),
   };
 }
 
@@ -36,6 +39,7 @@ export async function getSystemConfig() {
     categories: CATEGORIES,
     sessionTimeoutHours: 8,
     requireSeparatePublisher: true,
+    emailIntegrationConfigured: Boolean(process.env.SMTP_HOST || process.env.EMAIL_FROM),
   };
 }
 

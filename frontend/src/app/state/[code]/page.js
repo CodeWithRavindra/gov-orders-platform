@@ -260,6 +260,9 @@ export default function StatePage() {
                         ))}
                       </div>
                       <div className="row" style={{ gap: '0.5rem' }}>
+                        <Link href={`/orders/${o.id}`} className="btn pri sm">
+                          Full Document &amp; Verification
+                        </Link>
                         {o.file && (
                           <a href={`/api/public/${o.id}/file?disposition=attachment`} className="btn sm">
                             Download Original ({o.file.ext?.toUpperCase()})

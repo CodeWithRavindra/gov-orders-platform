@@ -52,8 +52,16 @@ export async function getSessionInfo(req, res) {
   const token = req.cookies?.session;
   const user = token ? await getUserFromToken(token) : null;
   const googleEnabled = Boolean(env.googleClientId && env.googleClientSecret);
-  res.json({ user, googleEnabled });
+  res.json({ user, googleEnabled, demoEnabled: env.enableDemoAccounts });
 }
+
+const DEMO_EMAILS = new Set([
+  'admin@gov.in',
+  'official@gov.in',
+  'reviewer@gov.in',
+  'reviewer2@gov.in',
+  'citizen@gov.in',
+]);
 
 export async function loginWithCredentials(req, res) {
   const email = String(req.body?.email || '').trim().toLowerCase();
@@ -61,6 +69,12 @@ export async function loginWithCredentials(req, res) {
 
   if (!email || !password) {
     return res.status(400).json({ error: 'Email and password are required.' });
+  }
+
+  if (!env.enableDemoAccounts && DEMO_EMAILS.has(email)) {
+    return res.status(403).json({
+      error: 'Demo accounts are disabled in production mode. Sign in with official credentials or Google OAuth.',
+    });
   }
 
   const ip = getClientIp(req);

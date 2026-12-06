@@ -45,5 +45,19 @@ export const STATES = [
   { code: 'TG', name: 'Telangana', langs: ['te', 'ur'] },
 ];
 
-export const CATEGORIES = ['Circular', 'Order', 'Notification', 'Advisory', 'Press Note'];
+export const CATEGORIES = [
+  'Circular',
+  'Order',
+  'Notification',
+  'Advisory',
+  'Press Note',
+  'Government Resolution',
+  'Recruitment Notice',
+  'Welfare Scheme',
+  'Policy Document',
+];
 export const RTL = ['ur'];
+
+export function escapeRegex(str = '') {
+  return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}

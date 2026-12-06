@@ -45,7 +45,17 @@ export const STATES = [
   { code: 'TG', name: 'Telangana', langs: ['te', 'ur'] },
 ];
 
-export const CATEGORIES = ['Circular', 'Order', 'Notification', 'Advisory', 'Press Note'];
+export const CATEGORIES = [
+  'Circular',
+  'Order',
+  'Notification',
+  'Advisory',
+  'Press Note',
+  'Government Resolution',
+  'Recruitment Notice',
+  'Welfare Scheme',
+  'Policy Document',
+];
 export const fmt = (d) =>
   d ? new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
 export const RTL = ['ur'];

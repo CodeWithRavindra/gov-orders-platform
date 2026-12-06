@@ -4,7 +4,7 @@ export function AlertBanner({ variant = 'error', title, message, action }) {
   const styles = {
     error: { bg: 'var(--red-soft)', border: 'var(--red-border)', color: 'var(--red)' },
     warning: { bg: 'var(--amber-soft)', border: 'var(--amber-border)', color: 'var(--amber)' },
-    info: { bg: 'var(--navy-tint)', border: '#cbd5e1', color: 'var(--navy)' },
+    info: { bg: 'var(--navy-tint)', border: 'var(--line-strong)', color: 'var(--navy)' },
     success: { bg: 'var(--grn-soft)', border: 'var(--grn-border)', color: 'var(--grn)' },
   }[variant] || { bg: 'var(--red-soft)', border: 'var(--red-border)', color: 'var(--red)' };
 

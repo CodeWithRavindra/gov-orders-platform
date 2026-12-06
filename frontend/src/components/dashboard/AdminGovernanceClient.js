@@ -11,16 +11,20 @@ import { ErrorState } from '@/components/ui/ErrorState';
 import { KpiGridSkeleton, TableSkeleton } from '@/components/ui/Skeleton';
 import { useToast } from '@/components/ui/ToastProvider';
 import { AdminRolePanel, OrderLanguageSummary, computeOrderStats } from './DashboardViews';
-import { CheckIcon, PlusIcon, RefreshIcon } from '@/components/ui/Icons';
+import { BarChartIcon, CheckIcon, DownloadIcon, PlusIcon, RefreshIcon } from '@/components/ui/Icons';
 
 export function AdminGovernanceClient({ initialUser }) {
-  const [tab, setTab] = useState('users');
+  const [tab, setTab] = useState('analytics');
   const [users, setUsers] = useState([]);
   const [auditLogs, setAuditLogs] = useState([]);
   const [orders, setOrders] = useState([]);
   const [config, setConfig] = useState(null);
   const [glossary, setGlossary] = useState([]);
   const [tmEntries, setTmEntries] = useState([]);
+  const [analytics, setAnalytics] = useState(null);
+  const [feedbackList, setFeedbackList] = useState([]);
+  const [enquiriesList, setEnquiriesList] = useState([]);
+  const [announcementsList, setAnnouncementsList] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
@@ -45,18 +49,25 @@ export function AdminGovernanceClient({ initialUser }) {
     ur: '',
   });
   const [newDept, setNewDept] = useState('');
+  const [newCategory, setNewCategory] = useState('');
+  const [newNotice, setNewNotice] = useState({ title: '', body: '', level: 'info', pinned: false, linkUrl: '' });
+  const [auditFilter, setAuditFilter] = useState({ action: '', actor: '', from: '', to: '' });
   const [confirmToggle, setConfirmToggle] = useState(null);
   const { toast } = useToast();
 
   const loadAll = useCallback(async () => {
     try {
       setError('');
-      const [uRes, oRes, sRes, gRes, tmRes] = await Promise.all([
+      const [uRes, oRes, sRes, gRes, tmRes, anRes, fbRes, enqRes, annRes] = await Promise.all([
         fetch('/api/admin/users'),
         fetch('/api/orders'),
         fetch('/api/admin/settings'),
         fetch('/api/admin/glossary'),
         fetch('/api/translation-memory'),
+        fetch('/api/admin/analytics'),
+        fetch('/api/admin/feedback'),
+        fetch('/api/admin/enquiries'),
+        fetch('/api/admin/announcements'),
       ]);
       if (uRes.status === 401 || oRes.status === 401) {
         location.href = '/login';
@@ -71,6 +82,10 @@ export function AdminGovernanceClient({ initialUser }) {
       const sData = await sRes.json();
       const gData = gRes.ok ? await gRes.json() : { glossary: [] };
       const tmData = tmRes.ok ? await tmRes.json() : { entries: [] };
+      const anData = anRes.ok ? await anRes.json() : null;
+      const fbData = fbRes.ok ? await fbRes.json() : { items: [] };
+      const enqData = enqRes.ok ? await enqRes.json() : { items: [] };
+      const annData = annRes.ok ? await annRes.json() : { items: [] };
 
       setUsers(uData.users || []);
       setAuditLogs(uData.auditLogs || []);
@@ -78,6 +93,10 @@ export function AdminGovernanceClient({ initialUser }) {
       setConfig(sData.config || null);
       setGlossary(gData.glossary || []);
       setTmEntries(tmData.entries || []);
+      setAnalytics(anData);
+      setFeedbackList(fbData.items || []);
+      setEnquiriesList(enqData.items || []);
+      setAnnouncementsList(annData.items || []);
     } catch (e) {
       setError(e.message || 'Unable to load governance console.');
     } finally {
@@ -229,6 +248,109 @@ export function AdminGovernanceClient({ initialUser }) {
     }
   };
 
+  const updateFeedbackStatus = async (id, status, adminNotes) => {
+    setBusy(true);
+    try {
+      const r = await fetch(`/api/admin/feedback/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ status, adminNotes }),
+      });
+      if (r.ok) {
+        toast({ type: 'success', title: 'Feedback updated' });
+        loadAll();
+      } else {
+        const j = await r.json().catch(() => ({}));
+        toast({ type: 'error', title: 'Update failed', message: j.error });
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const updateEnquiryStatus = async (id, status, resolutionNote) => {
+    setBusy(true);
+    try {
+      const r = await fetch(`/api/admin/enquiries/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ status, resolutionNote }),
+      });
+      if (r.ok) {
+        toast({ type: 'success', title: 'Enquiry updated' });
+        loadAll();
+      } else {
+        const j = await r.json().catch(() => ({}));
+        toast({ type: 'error', title: 'Update failed', message: j.error });
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const createPortalAnnouncement = async (e) => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      const r = await fetch('/api/admin/announcements', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(newNotice),
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        toast({ type: 'error', title: 'Announcement failed', message: j.error });
+      } else {
+        setNewNotice({ title: '', body: '', level: 'info', pinned: false, linkUrl: '' });
+        toast({ type: 'success', title: 'Announcement published' });
+        loadAll();
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const toggleAnnouncement = async (id, patch) => {
+    setBusy(true);
+    try {
+      const r = await fetch(`/api/admin/announcements/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(patch),
+      });
+      if (r.ok) loadAll();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const removeAnnouncement = async (id) => {
+    setBusy(true);
+    try {
+      const r = await fetch(`/api/admin/announcements/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      if (r.ok) {
+        toast({ type: 'info', title: 'Announcement deleted' });
+        loadAll();
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runFilteredAuditLogs = async (e) => {
+    if (e?.preventDefault) e.preventDefault();
+    const p = new URLSearchParams();
+    if (auditFilter.action.trim()) p.set('action', auditFilter.action.trim());
+    if (auditFilter.actor.trim()) p.set('actor', auditFilter.actor.trim());
+    if (auditFilter.from) p.set('from', auditFilter.from);
+    if (auditFilter.to) p.set('to', auditFilter.to);
+    const r = await fetch(`/api/admin/audit-logs?${p.toString()}`);
+    if (r.ok) {
+      const d = await r.json();
+      setAuditLogs(d.logs || []);
+    }
+  };
+
   const orderColumns = useMemo(
     () => [
       {
@@ -329,11 +451,15 @@ export function AdminGovernanceClient({ initialUser }) {
             <div className="row" style={{ justifyContent: 'space-between' }}>
               <div className="chips" role="tablist" aria-label="Governance sections">
                 {[
+                  { id: 'analytics', label: 'Analytics & Workload' },
                   { id: 'users', label: `Users & RBAC (${users.length})` },
                   { id: 'orders', label: `Reviewer Assignments (${orders.length})` },
-                  { id: 'glossary', label: `Government Glossary (${glossary.length})` },
+                  { id: 'feedback', label: `Citizen Feedback (${feedbackList.length})` },
+                  { id: 'enquiries', label: `Enquiries (${enquiriesList.length})` },
+                  { id: 'notices', label: `Announcements (${announcementsList.length})` },
+                  { id: 'glossary', label: `Glossary (${glossary.length})` },
                   { id: 'tm', label: `Translation Memory (${tmEntries.length})` },
-                  { id: 'settings', label: 'Departments & Settings' },
+                  { id: 'settings', label: 'Departments, Categories & Settings' },
                   { id: 'audit', label: `Audit Log (${auditLogs.length})` },
                 ].map((t) => (
                   <button
@@ -353,6 +479,316 @@ export function AdminGovernanceClient({ initialUser }) {
               </button>
             </div>
           </div>
+
+          {tab === 'analytics' && analytics && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+              <div className="kpi-grid">
+                <div className="kpi-card">
+                  <div className="mut" style={{ fontSize: '0.78rem' }}>Translation Completion</div>
+                  <div className="kpi-value">{analytics.translationStats?.completionPercent ?? 0}%</div>
+                  <div className="mut" style={{ fontSize: '0.76rem' }}>
+                    {analytics.translationStats?.approved || 0} / {analytics.translationStats?.total || 0} approved
+                  </div>
+                </div>
+                <div className="kpi-card">
+                  <div className="mut" style={{ fontSize: '0.78rem' }}>Pending Publication Requests</div>
+                  <div className="kpi-value">{analytics.pendingPublicationRequests || 0}</div>
+                  <div className="mut" style={{ fontSize: '0.76rem' }}>Awaiting Super Admin release</div>
+                </div>
+                <div className="kpi-card">
+                  <div className="mut" style={{ fontSize: '0.78rem' }}>Failed Processing / Jobs</div>
+                  <div className="kpi-value" style={{ color: analytics.failedJobsCount ? 'var(--red)' : 'var(--grn)' }}>
+                    {analytics.failedJobsCount || 0}
+                  </div>
+                  <div className="mut" style={{ fontSize: '0.76rem' }}>OCR or background translation failures</div>
+                </div>
+                <div className="kpi-card">
+                  <div className="mut" style={{ fontSize: '0.78rem' }}>Open Citizen Feedback &amp; Enquiries</div>
+                  <div className="kpi-value">{(analytics.openFeedbackCount || 0) + (analytics.openEnquiriesCount || 0)}</div>
+                  <div className="mut" style={{ fontSize: '0.76rem' }}>
+                    {analytics.openFeedbackCount || 0} feedback · {analytics.openEnquiriesCount || 0} enquiries
+                  </div>
+                </div>
+              </div>
+
+              <div className="split">
+                <div className="card">
+                  <h3 style={{ marginTop: 0, display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <BarChartIcon size={16} /> Orders by Department
+                  </h3>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+                    {Object.entries(analytics.byDepartment || {}).map(([dept, d]) => {
+                      const pct = analytics.totalOrders ? Math.round((d.total / analytics.totalOrders) * 100) : 0;
+                      return (
+                        <div key={dept} className="stat-bar-row">
+                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={dept}>{dept}</span>
+                          <div className="stat-bar-track">
+                            <div className="stat-bar-fill" style={{ width: `${pct}%` }} />
+                          </div>
+                          <span className="num mut">{d.total} ({d.published} live)</span>
+                        </div>
+                      );
+                    })}
+                    {!Object.keys(analytics.byDepartment || {}).length && <p className="mut">No departmental orders yet.</p>}
+                  </div>
+                </div>
+
+                <div className="card">
+                  <h3 style={{ marginTop: 0 }}>Orders by State &amp; Lifecycle</h3>
+                  <div className="chips" style={{ marginBottom: '1rem' }}>
+                    {Object.entries(analytics.byStatus || {}).map(([st, cnt]) => (
+                      <span key={st} className="badge neutral num">
+                        {st.replace('_', ' ')}: {cnt}
+                      </span>
+                    ))}
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
+                    {Object.entries(analytics.byState || {}).slice(0, 8).map(([st, d]) => {
+                      const pct = analytics.totalOrders ? Math.round((d.total / analytics.totalOrders) * 100) : 0;
+                      return (
+                        <div key={st} className="stat-bar-row">
+                          <strong>{st}</strong>
+                          <div className="stat-bar-track">
+                            <div className="stat-bar-fill" style={{ width: `${pct}%`, background: 'var(--grn)' }} />
+                          </div>
+                          <span className="num mut">{d.total} ({d.published} live)</span>
+                        </div>
+                      );
+                    })}
+                    {!Object.keys(analytics.byState || {}).length && <p className="mut">No state order mappings yet.</p>}
+                  </div>
+                </div>
+              </div>
+
+              <div className="card">
+                <h3 style={{ marginTop: 0 }}>Reviewer Workload</h3>
+                <div className="table-wrap">
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th>Reviewer</th>
+                        <th>Email</th>
+                        <th>Total Assigned</th>
+                        <th>Pending Active</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(analytics.reviewerWorkload || []).map((r) => (
+                        <tr key={r.id}>
+                          <td style={{ fontWeight: 600 }}>{r.name}</td>
+                          <td className="mut">{r.email}</td>
+                          <td className="num">{r.assignedTotal}</td>
+                          <td className="num">{r.pendingOrders}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {tab === 'feedback' && (
+            <div className="card">
+              <h3 style={{ marginTop: 0 }}>Citizen Document Feedback Queue ({feedbackList.length})</h3>
+              {!feedbackList.length ? (
+                <p className="mut">No citizen feedback reports submitted yet.</p>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.8rem' }}>
+                  {feedbackList.map((fb) => (
+                    <div key={fb.id} className="card" style={{ background: 'var(--surface-muted)' }}>
+                      <div className="row" style={{ justifyContent: 'space-between', marginBottom: 4 }}>
+                        <div className="row" style={{ gap: 6 }}>
+                          <Link href={`/dashboard/${fb.orderId}`} className="num" style={{ fontWeight: 700, color: 'var(--navy)' }}>
+                            {fb.orderNumber}
+                          </Link>
+                          <span className="badge neutral">{fb.issueType.replace(/_/g, ' ')}</span>
+                          {fb.lang && <span className="badge">{LANGS[fb.lang] || fb.lang}</span>}
+                        </div>
+                        <StatusBadge status={fb.status} />
+                      </div>
+                      <p style={{ margin: '0.3rem 0' }}>{fb.details}</p>
+                      <div className="mut" style={{ fontSize: '0.78rem', marginBottom: '0.6rem' }}>
+                        Submitted by {fb.submittedByEmail} · {fmt(fb.createdAt)}
+                      </div>
+                      <div className="row" style={{ gap: '0.5rem' }}>
+                        <select
+                          aria-label={`Update feedback ${fb.id} status`}
+                          value={fb.status}
+                          disabled={busy}
+                          onChange={(e) => updateFeedbackStatus(fb.id, e.target.value, fb.adminNotes || '')}
+                          style={{ width: 'auto', padding: '0.3rem 0.55rem', fontSize: '0.82rem' }}
+                        >
+                          <option value="open">Open</option>
+                          <option value="in_review">In Review</option>
+                          <option value="resolved">Resolved</option>
+                          <option value="dismissed">Dismissed</option>
+                        </select>
+                        <button
+                          type="button"
+                          className="btn sm"
+                          disabled={busy}
+                          onClick={() => {
+                            const note = window.prompt('Admin review note for citizen:', fb.adminNotes || '');
+                            if (note !== null) updateFeedbackStatus(fb.id, fb.status, note);
+                          }}
+                        >
+                          Edit Review Note
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {tab === 'enquiries' && (
+            <div className="card">
+              <h3 style={{ marginTop: 0 }}>Public Contact Enquiries ({enquiriesList.length})</h3>
+              {!enquiriesList.length ? (
+                <p className="mut">No public enquiries submitted yet.</p>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.8rem' }}>
+                  {enquiriesList.map((enq) => (
+                    <div key={enq.id} className="card" style={{ background: 'var(--surface-muted)' }}>
+                      <div className="row" style={{ justifyContent: 'space-between', marginBottom: 4 }}>
+                        <div className="row" style={{ gap: 6 }}>
+                          <strong className="num">{enq.refCode}</strong>
+                          <span className="badge neutral">{enq.category}</span>
+                        </div>
+                        <StatusBadge status={enq.status} />
+                      </div>
+                      <div style={{ fontWeight: 700, color: 'var(--navy)' }}>{enq.subject}</div>
+                      <p style={{ margin: '0.25rem 0' }}>{enq.message}</p>
+                      <div className="mut" style={{ fontSize: '0.78rem', marginBottom: '0.6rem' }}>
+                        From {enq.name} ({enq.email}) · {fmt(enq.createdAt)}
+                      </div>
+                      <div className="row" style={{ gap: '0.5rem' }}>
+                        <select
+                          aria-label={`Update enquiry ${enq.refCode} status`}
+                          value={enq.status}
+                          disabled={busy}
+                          onChange={(e) => updateEnquiryStatus(enq.id, e.target.value, enq.resolutionNote || '')}
+                          style={{ width: 'auto', padding: '0.3rem 0.55rem', fontSize: '0.82rem' }}
+                        >
+                          <option value="received">Received</option>
+                          <option value="in_progress">In Progress</option>
+                          <option value="resolved">Resolved</option>
+                          <option value="closed">Closed</option>
+                        </select>
+                        <button
+                          type="button"
+                          className="btn sm"
+                          disabled={busy}
+                          onClick={() => {
+                            const note = window.prompt('Resolution note shown when user tracks ref code:', enq.resolutionNote || '');
+                            if (note !== null) updateEnquiryStatus(enq.id, enq.status, note);
+                          }}
+                        >
+                          Edit Resolution Note
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {tab === 'notices' && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+              <form onSubmit={createPortalAnnouncement} className="card">
+                <h3 style={{ marginTop: 0 }}>Publish Public Portal Announcement</h3>
+                <div className="split">
+                  <div>
+                    <label htmlFor="ann-title" style={{ marginTop: 0 }}>Announcement Title</label>
+                    <input
+                      id="ann-title"
+                      required
+                      value={newNotice.title}
+                      onChange={(e) => setNewNotice({ ...newNotice, title: e.target.value })}
+                      placeholder="e.g. Scheduled Maintenance or State Portal Notice"
+                    />
+                  </div>
+                  <div className="split">
+                    <div>
+                      <label htmlFor="ann-level" style={{ marginTop: 0 }}>Priority Level</label>
+                      <select
+                        id="ann-level"
+                        value={newNotice.level}
+                        onChange={(e) => setNewNotice({ ...newNotice, level: e.target.value })}
+                      >
+                        <option value="info">Info Notice</option>
+                        <option value="warning">Advisory / Warning</option>
+                        <option value="urgent">Urgent Alert</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label htmlFor="ann-link" style={{ marginTop: 0 }}>Optional Link URL</label>
+                      <input
+                        id="ann-link"
+                        value={newNotice.linkUrl}
+                        onChange={(e) => setNewNotice({ ...newNotice, linkUrl: e.target.value })}
+                        placeholder="/orders or /state/DL"
+                      />
+                    </div>
+                  </div>
+                </div>
+                <label htmlFor="ann-body">Message</label>
+                <textarea
+                  id="ann-body"
+                  required
+                  style={{ minHeight: 90 }}
+                  value={newNotice.body}
+                  onChange={(e) => setNewNotice({ ...newNotice, body: e.target.value })}
+                />
+                <div className="row" style={{ justifyContent: 'space-between', marginTop: '0.85rem' }}>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 6, margin: 0 }}>
+                    <input
+                      type="checkbox"
+                      checked={newNotice.pinned}
+                      onChange={(e) => setNewNotice({ ...newNotice, pinned: e.target.checked })}
+                    />
+                    Pin to top of Notifications
+                  </label>
+                  <button type="submit" className="btn pri" disabled={busy}>
+                    <PlusIcon size={15} /> Publish Announcement
+                  </button>
+                </div>
+              </form>
+
+              <div className="card">
+                <h3 style={{ marginTop: 0 }}>Published Announcements ({announcementsList.length})</h3>
+                {!announcementsList.length ? (
+                  <p className="mut">No announcements created yet.</p>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.7rem' }}>
+                    {announcementsList.map((a) => (
+                      <div key={a.id} className="card" style={{ background: 'var(--surface-muted)' }}>
+                        <div className="row" style={{ justifyContent: 'space-between', marginBottom: 4 }}>
+                          <div className="row" style={{ gap: 6 }}>
+                            <strong>{a.title}</strong>
+                            <span className={`badge ${a.level === 'urgent' ? 'danger' : 'info'}`}>{a.level}</span>
+                            {!a.active && <span className="badge neutral">Hidden</span>}
+                          </div>
+                          <div className="row" style={{ gap: 6 }}>
+                            <button type="button" className="btn sm" onClick={() => toggleAnnouncement(a.id, { active: !a.active })}>
+                              {a.active ? 'Hide' : 'Show'}
+                            </button>
+                            <button type="button" className="btn danger sm" onClick={() => removeAnnouncement(a.id)}>
+                              Delete
+                            </button>
+                          </div>
+                        </div>
+                        <p className="mut" style={{ margin: 0 }}>{a.body}</p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
 
           {tab === 'users' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
@@ -619,6 +1055,38 @@ export function AdminGovernanceClient({ initialUser }) {
                   </button>
                 </div>
 
+                <h3 style={{ marginTop: '1.35rem' }}>Document Categories</h3>
+                <div className="chips" style={{ marginBottom: '0.85rem' }}>
+                  {(config.categories || []).map((cat) => (
+                    <span key={cat} className="badge neutral" style={{ gap: '0.45rem' }}>
+                      {cat}
+                      <button
+                        type="button"
+                        aria-label={`Remove ${cat}`}
+                        onClick={() => saveConfig({ categories: (config.categories || []).filter((c) => c !== cat) })}
+                        style={{ border: 'none', background: 'none', cursor: 'pointer', padding: 0, color: 'var(--red)', fontWeight: 700 }}
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                </div>
+                <div className="row">
+                  <input value={newCategory} onChange={(e) => setNewCategory(e.target.value)} placeholder="Add document category…" style={{ flex: 1 }} />
+                  <button
+                    type="button"
+                    className="btn pri"
+                    disabled={busy || !newCategory.trim()}
+                    onClick={() => {
+                      const c = newCategory.trim();
+                      if (!(config.categories || []).includes(c)) saveConfig({ categories: [...(config.categories || []), c] });
+                      setNewCategory('');
+                    }}
+                  >
+                    Add
+                  </button>
+                </div>
+
                 <h3 style={{ marginTop: '1.35rem' }}>Security &amp; Session Policy</h3>
                 <div className="row" style={{ justifyContent: 'space-between', marginBottom: '0.6rem' }}>
                   <label htmlFor="cfg-ttl" style={{ margin: 0 }}>Session expiration (hours)</label>
@@ -688,32 +1156,74 @@ export function AdminGovernanceClient({ initialUser }) {
           )}
 
           {tab === 'audit' && (
-            <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
-              <div className="table-wrap">
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      <th>Time</th>
-                      <th>Actor</th>
-                      <th>Role</th>
-                      <th>Action</th>
-                      <th>Target</th>
-                      <th>Details</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {auditLogs.map((log) => (
-                      <tr key={log.id}>
-                        <td className="mut num" style={{ fontSize: '0.78rem' }}>{fmt(log.at)}</td>
-                        <td style={{ fontWeight: 600 }}>{log.actorEmail}</td>
-                        <td><RoleBadge role={log.actorRole} /></td>
-                        <td><span className="badge neutral num">{log.action}</span></td>
-                        <td className="num">{log.target}</td>
-                        <td className="mut">{log.details || '—'}</td>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+              <form onSubmit={runFilteredAuditLogs} className="card">
+                <div style={{ display: 'grid', gap: '0.65rem', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', alignItems: 'end' }}>
+                  <div>
+                    <label htmlFor="aud-act" style={{ marginTop: 0 }}>Action contains</label>
+                    <input
+                      id="aud-act"
+                      value={auditFilter.action}
+                      onChange={(e) => setAuditFilter({ ...auditFilter, action: e.target.value })}
+                      placeholder="e.g. ORDER_PUBLISHED"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="aud-actor" style={{ marginTop: 0 }}>Actor Email</label>
+                    <input
+                      id="aud-actor"
+                      value={auditFilter.actor}
+                      onChange={(e) => setAuditFilter({ ...auditFilter, actor: e.target.value })}
+                      placeholder="user@gov.in"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="aud-from" style={{ marginTop: 0 }}>From</label>
+                    <input type="date" id="aud-from" value={auditFilter.from} onChange={(e) => setAuditFilter({ ...auditFilter, from: e.target.value })} />
+                  </div>
+                  <div>
+                    <label htmlFor="aud-to" style={{ marginTop: 0 }}>To</label>
+                    <input type="date" id="aud-to" value={auditFilter.to} onChange={(e) => setAuditFilter({ ...auditFilter, to: e.target.value })} />
+                  </div>
+                  <div className="row" style={{ gap: '0.45rem' }}>
+                    <button type="submit" className="btn pri sm">Filter Logs</button>
+                    <a
+                      href={`/api/admin/audit-logs?format=csv&action=${encodeURIComponent(auditFilter.action)}&actor=${encodeURIComponent(auditFilter.actor)}&from=${encodeURIComponent(auditFilter.from)}&to=${encodeURIComponent(auditFilter.to)}`}
+                      className="btn sm"
+                    >
+                      <DownloadIcon size={13} /> Export CSV
+                    </a>
+                  </div>
+                </div>
+              </form>
+
+              <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
+                <div className="table-wrap">
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th>Time</th>
+                        <th>Actor</th>
+                        <th>Role</th>
+                        <th>Action</th>
+                        <th>Target</th>
+                        <th>Details</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody>
+                      {auditLogs.map((log) => (
+                        <tr key={log.id}>
+                          <td className="mut num" style={{ fontSize: '0.78rem' }}>{fmt(log.at)}</td>
+                          <td style={{ fontWeight: 600 }}>{log.actorEmail}</td>
+                          <td><RoleBadge role={log.actorRole} /></td>
+                          <td><span className="badge neutral num">{log.action}</span></td>
+                          <td className="num">{log.target}</td>
+                          <td className="mut">{log.details || '—'}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             </div>
           )}

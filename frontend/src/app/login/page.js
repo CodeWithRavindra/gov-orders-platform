@@ -55,7 +55,7 @@ function LoginForm() {
         : 'user';
 
   const [portal, setPortal] = useState(initialPortal);
-  const [e, setE] = useState(initialPortal === 'admin' ? 'official@gov.in' : 'citizen@gov.in');
+  const [e, setE] = useState('');
   const [p, setP] = useState('');
   const [m, setM] = useState(
     oauthErrorCode
@@ -65,6 +65,7 @@ function LoginForm() {
   const [busy, setBusy] = useState(false);
   const [existingUser, setExistingUser] = useState(null);
   const [googleEnabled, setGoogleEnabled] = useState(true);
+  const [demoEnabled, setDemoEnabled] = useState(false);
   const { toast } = useToast();
 
   useEffect(() => {
@@ -85,6 +86,12 @@ function LoginForm() {
       .then((d) => {
         if (d.user) setExistingUser(d.user);
         if (typeof d.googleEnabled === 'boolean') setGoogleEnabled(d.googleEnabled);
+        if (typeof d.demoEnabled === 'boolean') {
+          setDemoEnabled(d.demoEnabled);
+          if (d.demoEnabled) {
+            setE((prev) => prev || (initialPortal === 'admin' ? 'official@gov.in' : 'citizen@gov.in'));
+          }
+        }
       })
       .catch(() => {});
   }, []);
@@ -121,7 +128,7 @@ function LoginForm() {
   const selectPortal = (nextPortal) => {
     setPortal(nextPortal);
     setM('');
-    if (!p && (e === 'official@gov.in' || e === 'citizen@gov.in' || !e)) {
+    if (demoEnabled && !p && (e === 'official@gov.in' || e === 'citizen@gov.in' || !e)) {
       setE(nextPortal === 'admin' ? 'official@gov.in' : 'citizen@gov.in');
     }
   };
@@ -199,7 +206,7 @@ function LoginForm() {
                 gap: '0.45rem',
                 padding: '0.3rem',
                 borderRadius: 10,
-                background: 'var(--bg-muted, #f1f5f9)',
+                background: 'var(--bg-subtle)',
                 border: '1px solid var(--line)',
                 marginBottom: '0.9rem',
               }}
@@ -294,61 +301,63 @@ function LoginForm() {
                   : 'Sign in to User Portal'}
             </button>
 
-            <div style={{ marginTop: '1.35rem', paddingTop: '1rem', borderTop: '1px solid var(--line)' }}>
-              <div className="mut" style={{ fontSize: '0.78rem', fontWeight: 600, marginBottom: '0.55rem' }}>
-                Quick-fill demo accounts (4 RBAC roles):
+            {demoEnabled && (
+              <div style={{ marginTop: '1.35rem', paddingTop: '1rem', borderTop: '1px solid var(--line)' }}>
+                <div className="mut" style={{ fontSize: '0.78rem', fontWeight: 600, marginBottom: '0.55rem' }}>
+                  Quick-fill demo accounts (development / non-production):
+                </div>
+                <div className="split" style={{ gap: '0.55rem' }}>
+                  <button
+                    type="button"
+                    className="btn sm"
+                    onClick={() => fillDemo('admin@gov.in', 'admin123', 'admin')}
+                    style={{ justifyContent: 'flex-start', textAlign: 'left' }}
+                  >
+                    <ShieldIcon size={14} />
+                    <span>
+                      <strong>Super Admin</strong>
+                      <span className="mut" style={{ display: 'block', fontSize: '0.71rem' }}>admin@gov.in</span>
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className="btn sm"
+                    onClick={() => fillDemo('official@gov.in', 'official123', 'admin')}
+                    style={{ justifyContent: 'flex-start', textAlign: 'left' }}
+                  >
+                    <UserCheckIcon size={14} />
+                    <span>
+                      <strong>Gov. Official</strong>
+                      <span className="mut" style={{ display: 'block', fontSize: '0.71rem' }}>official@gov.in</span>
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className="btn sm"
+                    onClick={() => fillDemo('reviewer@gov.in', 'reviewer123', 'admin')}
+                    style={{ justifyContent: 'flex-start', textAlign: 'left' }}
+                  >
+                    <UserCheckIcon size={14} />
+                    <span>
+                      <strong>Reviewer</strong>
+                      <span className="mut" style={{ display: 'block', fontSize: '0.71rem' }}>reviewer@gov.in</span>
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className="btn sm"
+                    onClick={() => fillDemo('citizen@gov.in', 'citizen123', 'user')}
+                    style={{ justifyContent: 'flex-start', textAlign: 'left' }}
+                  >
+                    <GlobeIcon size={14} />
+                    <span>
+                      <strong>Citizen</strong>
+                      <span className="mut" style={{ display: 'block', fontSize: '0.71rem' }}>citizen@gov.in</span>
+                    </span>
+                  </button>
+                </div>
               </div>
-              <div className="split" style={{ gap: '0.55rem' }}>
-                <button
-                  type="button"
-                  className="btn sm"
-                  onClick={() => fillDemo('admin@gov.in', 'admin123', 'admin')}
-                  style={{ justifyContent: 'flex-start', textAlign: 'left' }}
-                >
-                  <ShieldIcon size={14} />
-                  <span>
-                    <strong>Super Admin</strong>
-                    <span className="mut" style={{ display: 'block', fontSize: '0.71rem' }}>admin@gov.in</span>
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  className="btn sm"
-                  onClick={() => fillDemo('official@gov.in', 'official123', 'admin')}
-                  style={{ justifyContent: 'flex-start', textAlign: 'left' }}
-                >
-                  <UserCheckIcon size={14} />
-                  <span>
-                    <strong>Gov. Official</strong>
-                    <span className="mut" style={{ display: 'block', fontSize: '0.71rem' }}>official@gov.in</span>
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  className="btn sm"
-                  onClick={() => fillDemo('reviewer@gov.in', 'reviewer123', 'admin')}
-                  style={{ justifyContent: 'flex-start', textAlign: 'left' }}
-                >
-                  <UserCheckIcon size={14} />
-                  <span>
-                    <strong>Reviewer</strong>
-                    <span className="mut" style={{ display: 'block', fontSize: '0.71rem' }}>reviewer@gov.in</span>
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  className="btn sm"
-                  onClick={() => fillDemo('citizen@gov.in', 'citizen123', 'user')}
-                  style={{ justifyContent: 'flex-start', textAlign: 'left' }}
-                >
-                  <GlobeIcon size={14} />
-                  <span>
-                    <strong>Citizen</strong>
-                    <span className="mut" style={{ display: 'block', fontSize: '0.71rem' }}>citizen@gov.in</span>
-                  </span>
-                </button>
-              </div>
-            </div>
+            )}
           </form>
         </div>
       </main>

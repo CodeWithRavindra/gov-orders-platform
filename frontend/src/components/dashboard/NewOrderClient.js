@@ -308,15 +308,15 @@ export function NewOrderClient({ initialUser }) {
     }
   };
 
-  const submitManual = async (ev) => {
-    ev.preventDefault();
+  const submitManual = async (ev, saveAsDraft = false) => {
+    if (ev?.preventDefault) ev.preventDefault();
     setBusy(true);
     setM('');
     try {
       const r = await fetch('/api/orders', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ ...f, states: st, languages: lg }),
+        body: JSON.stringify({ ...f, states: st, languages: lg, saveAsDraft }),
       });
       const d = await r.json();
       if (r.status === 401) {
@@ -732,7 +732,7 @@ export function NewOrderClient({ initialUser }) {
               </div>
             </div>
 
-            <div className="card" style={{ background: 'var(--navy-tint)', borderColor: '#cbd5e1' }}>
+            <div className="card" style={{ background: 'var(--navy-tint)', borderColor: 'var(--line-strong)' }}>
               <div className="row" style={{ gap: '0.5rem', marginBottom: '0.4rem' }}>
                 <GlobeIcon size={16} style={{ color: 'var(--navy)' }} />
                 <strong style={{ fontSize: '0.9rem', color: 'var(--navy)' }}>Processing & Translation</strong>
@@ -756,14 +756,26 @@ export function NewOrderClient({ initialUser }) {
                 </div>
               )}
 
-              <button className="btn pri lg" disabled={busy} style={{ width: '100%' }}>
-                {mode === 'files' ? <UploadIcon size={16} /> : <FileTextIcon size={16} />}
-                {busy
-                  ? 'Uploading, extracting & processing…'
-                  : mode === 'files'
-                  ? `Upload & Process ${queue.filter((q) => q.phase === 'queued' || q.phase === 'failed').length} Document(s)`
-                  : 'Translate and send for review'}
-              </button>
+              <div className="row" style={{ gap: '0.55rem' }}>
+                <button className="btn pri lg" disabled={busy} style={{ flex: 1 }}>
+                  {mode === 'files' ? <UploadIcon size={16} /> : <FileTextIcon size={16} />}
+                  {busy
+                    ? 'Uploading, extracting & processing…'
+                    : mode === 'files'
+                    ? `Upload & Process ${queue.filter((q) => q.phase === 'queued' || q.phase === 'failed').length} Document(s)`
+                    : 'Translate and send for review'}
+                </button>
+                {mode === 'manual' && (
+                  <button
+                    type="button"
+                    className="btn lg"
+                    disabled={busy}
+                    onClick={() => submitManual(null, true)}
+                  >
+                    Save as Draft
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         </div>

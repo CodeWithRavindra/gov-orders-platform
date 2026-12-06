@@ -69,11 +69,12 @@ export async function createOrder(req, res) {
   const requestedSource = String(b.sourceLanguage || 'auto').trim();
   const sourceLanguage = !requestedSource || requestedSource === 'auto' ? detected.code : requestedSource;
 
-  const useBackground = b.asyncTranslation !== false;
+  const isDraft = b.saveAsDraft === true;
+  const useBackground = !isDraft && b.asyncTranslation !== false;
 
   const now = new Date().toISOString();
   const tr = {};
-  if (useBackground) {
+  if (isDraft || useBackground) {
     for (const l of b.languages) {
       tr[l] = {
         sourceTitle: b.title.trim(),
@@ -82,9 +83,9 @@ export async function createOrder(req, res) {
         title: '',
         text: '',
         status: 'pending',
-        provider: 'Queued',
-        engine: 'Queued',
-        model: 'background-job',
+        provider: isDraft ? 'Draft' : 'Queued',
+        engine: isDraft ? 'Draft' : 'Queued',
+        model: isDraft ? 'draft' : 'background-job',
         paragraphs: [],
         error: null,
         createdAt: now,
@@ -115,11 +116,19 @@ export async function createOrder(req, res) {
     content: b.content,
     states: b.states,
     languages: b.languages,
-    status: 'review',
+    status: isDraft ? 'draft' : 'review',
     processingStatus: 'processed',
     processingError: null,
     file: null,
     translations: tr,
+    versionHistory: [
+      {
+        action: isDraft ? 'Saved as Draft' : 'Submitted for Translation & Review',
+        actorName: req.user.name,
+        actorRole: req.user.role,
+        at: now,
+      },
+    ],
     createdBy: req.user.name,
     createdById: req.user.id,
     assignedReviewerId,
@@ -127,6 +136,7 @@ export async function createOrder(req, res) {
     publicationRequested: false,
     lastJobId: null,
     createdAt: now,
+    updatedAt: now,
     publishedAt: null,
   };
 
@@ -445,7 +455,7 @@ export async function patchOrder(req, res) {
   }
 
   const t = o.translations?.[b.lang];
-  if (o.status === 'published' && b.action !== 'unpublish') {
+  if (o.status === 'published' && b.action !== 'unpublish' && b.action !== 'archive') {
     return res.status(400).json({ error: 'This order is already published.' });
   }
 
@@ -561,15 +571,25 @@ export async function patchOrder(req, res) {
       return res.status(400).json({ error: 'Approve every language version before publishing.' });
     }
 
+    const now = new Date().toISOString();
     await orders.updateOne(
       { id: o.id },
       {
         $set: {
           status: 'published',
-          publishedAt: new Date().toISOString(),
+          publishedAt: now,
+          updatedAt: now,
           publishedBy: req.user.name,
           publishedById: req.user.id,
           publicationRequested: false,
+        },
+        $push: {
+          versionHistory: {
+            action: 'Published to Public Portal',
+            actorName: req.user.name,
+            actorRole: req.user.role,
+            at: now,
+          },
         },
       }
     );
@@ -582,9 +602,102 @@ export async function patchOrder(req, res) {
     if (!hasAnyPermission(req.user, [PERMISSIONS.ORDERS_UNPUBLISH, PERMISSIONS.ORDERS_PUBLISH])) {
       return res.status(403).json({ error: 'Forbidden: Missing unpublish permission.' });
     }
-    await orders.updateOne({ id: o.id }, { $set: { status: 'review', publishedAt: null } });
+    const now = new Date().toISOString();
+    await orders.updateOne(
+      { id: o.id },
+      {
+        $set: { status: 'review', publishedAt: null, updatedAt: now },
+        $push: {
+          versionHistory: {
+            action: 'Unpublished to Review',
+            actorName: req.user.name,
+            actorRole: req.user.role,
+            at: now,
+          },
+        },
+      }
+    );
     await appendAuditLog(req.user, 'ORDER_UNPUBLISHED', o.number);
     return res.json(await orders.findOne({ id: o.id }));
+  }
+
+  if (b.action === 'archive') {
+    if (!hasAnyPermission(req.user, [PERMISSIONS.ORDERS_UNPUBLISH, PERMISSIONS.ORDERS_PUBLISH])) {
+      return res.status(403).json({ error: 'Forbidden: Missing archive permission.' });
+    }
+    const now = new Date().toISOString();
+    await orders.updateOne(
+      { id: o.id },
+      {
+        $set: { status: 'archived', archivedAt: now, updatedAt: now },
+        $push: {
+          versionHistory: {
+            action: 'Archived Document',
+            actorName: req.user.name,
+            actorRole: req.user.role,
+            at: now,
+          },
+        },
+      }
+    );
+    await appendAuditLog(req.user, 'ORDER_ARCHIVED', o.number);
+    return res.json(await orders.findOne({ id: o.id }));
+  }
+
+  if (b.action === 'restore') {
+    if (!hasAnyPermission(req.user, [PERMISSIONS.ORDERS_PUBLISH, PERMISSIONS.ORDERS_CREATE])) {
+      return res.status(403).json({ error: 'Forbidden: Missing restore permission.' });
+    }
+    const now = new Date().toISOString();
+    await orders.updateOne(
+      { id: o.id },
+      {
+        $set: { status: 'review', archivedAt: null, updatedAt: now },
+        $push: {
+          versionHistory: {
+            action: 'Restored from Archive to Review',
+            actorName: req.user.name,
+            actorRole: req.user.role,
+            at: now,
+          },
+        },
+      }
+    );
+    await appendAuditLog(req.user, 'ORDER_RESTORED', o.number);
+    return res.json(await orders.findOne({ id: o.id }));
+  }
+
+  if (b.action === 'submit_draft') {
+    if (!hasAnyPermission(req.user, [PERMISSIONS.ORDERS_CREATE, PERMISSIONS.ORDERS_TRANSLATE])) {
+      return res.status(403).json({ error: 'Forbidden: Cannot submit draft.' });
+    }
+    if (o.status !== 'draft') {
+      return res.status(400).json({ error: 'Only draft orders can be submitted.' });
+    }
+    const now = new Date().toISOString();
+    await orders.updateOne(
+      { id: o.id },
+      {
+        $set: { status: 'review', updatedAt: now },
+        $push: {
+          versionHistory: {
+            action: 'Draft Submitted for Translation & Review',
+            actorName: req.user.name,
+            actorRole: req.user.role,
+            at: now,
+          },
+        },
+      }
+    );
+    const job = await enqueueTranslationJob({
+      orderId: o.id,
+      targetLanguages: o.languages || [],
+      actor: req.user,
+      preferredProvider: b.provider || null,
+    });
+    await appendAuditLog(req.user, 'DRAFT_SUBMITTED', o.number);
+    const updated = await orders.findOne({ id: o.id });
+    return res.status(202).json({ ...updated, job });
   }
 
   return res.status(400).json({ error: 'Unknown action' });

@@ -17,20 +17,51 @@ const app = express();
 
 app.set('trust proxy', 1);
 
+// Standard HTTP security headers on all API responses
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  next();
+});
+
 const allowedOrigins = new Set(
   [env.frontendUrl, 'http://localhost:3000', 'http://127.0.0.1:3000'].filter(Boolean)
 );
 
+function isAllowedOrigin(origin) {
+  if (!origin) return true;
+  if (allowedOrigins.has(origin)) return true;
+  try {
+    const u = new URL(origin);
+    if (!env.isProduction && (u.hostname === 'localhost' || u.hostname === '127.0.0.1')) return true;
+    if (env.isVercel && u.protocol === 'https:' && u.hostname.endsWith('.vercel.app')) return true;
+  } catch {}
+  return false;
+}
+
 app.use(
   cors({
     origin(origin, cb) {
-      if (!origin || allowedOrigins.has(origin)) return cb(null, true);
-      return cb(null, true);
+      if (isAllowedOrigin(origin)) return cb(null, true);
+      return cb(new Error('Origin not allowed by CORS policy.'));
     },
     credentials: true,
   })
 );
 app.use(cookieParser());
+
+// Basic CSRF Origin verification for authenticated state-changing API calls
+app.use((req, res, next) => {
+  const method = req.method.toUpperCase();
+  if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return next();
+  const origin = req.headers.origin;
+  if (origin && !isAllowedOrigin(origin)) {
+    return res.status(403).json({ error: 'Blocked cross-origin state-changing request.' });
+  }
+  return next();
+});
 app.use((req, res, next) => {
   if (req.path.startsWith('/api/documents')) {
     console.log(`[Backend] -> ${req.method} ${req.originalUrl} len=${req.headers['content-length'] || 0}`);

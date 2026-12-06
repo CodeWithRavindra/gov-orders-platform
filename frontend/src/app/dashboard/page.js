@@ -286,11 +286,15 @@ function DashboardInner() {
                   />
                 </div>
                 <div>
-                  <label htmlFor="f-status" style={{ marginTop: 0 }}>Publish Status</label>
+                  <label htmlFor="f-status" style={{ marginTop: 0 }}>Lifecycle Status</label>
                   <select id="f-status" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
                     <option value="all">All statuses</option>
+                    <option value="draft">Draft</option>
+                    <option value="extracted">Extracted</option>
+                    <option value="extraction_failed">Extraction Failed</option>
                     <option value="review">In Review</option>
                     <option value="published">Published</option>
+                    <option value="archived">Archived</option>
                   </select>
                 </div>
                 <div>

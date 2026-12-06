@@ -2,6 +2,7 @@
 import Link from 'next/link';
 import { PERMISSIONS, hasPermission } from '@/lib/rbac';
 import { RoleBadge } from '@/components/ui/Badge';
+import { ThemeSwitcher } from '@/components/ui/PortalControls';
 import { MenuIcon, PlusIcon, SearchIcon } from '@/components/ui/Icons';
 import { NotificationDropdown } from './NotificationDropdown';
 
@@ -65,6 +66,7 @@ export function Topbar({
       )}
 
       <div className="row sp" style={{ gap: '0.65rem', flexWrap: 'nowrap' }}>
+        <ThemeSwitcher compact />
         <NotificationDropdown orders={orders} liveEvents={liveEvents} />
 
         {canCreate && (

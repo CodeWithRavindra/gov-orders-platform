@@ -3,6 +3,8 @@ import { normalizeRole } from '@/lib/rbac';
 export function StatusBadge({ status, label }) {
   const map = {
     published: { cls: 'published', text: 'Published', dot: true },
+    draft: { cls: 'neutral', text: 'Draft', dot: true },
+    archived: { cls: 'neutral', text: 'Archived', dot: true },
     review: { cls: 'review', text: 'In Review', dot: true },
     extracted: { cls: 'neutral', text: 'Extracted', dot: true },
     extraction_failed: { cls: 'failed', text: 'Extraction Failed', dot: true },
@@ -14,6 +16,13 @@ export function StatusBadge({ status, label }) {
     failed: { cls: 'failed', text: 'Failed', dot: true },
     active: { cls: 'published', text: 'Active', dot: true },
     inactive: { cls: 'failed', text: 'Deactivated', dot: true },
+    open: { cls: 'review', text: 'Open', dot: true },
+    in_review: { cls: 'info', text: 'In Review', dot: true },
+    resolved: { cls: 'published', text: 'Resolved', dot: true },
+    dismissed: { cls: 'neutral', text: 'Dismissed', dot: true },
+    received: { cls: 'info', text: 'Received', dot: true },
+    in_progress: { cls: 'review', text: 'In Progress', dot: true },
+    closed: { cls: 'neutral', text: 'Closed', dot: true },
   };
   const cfg = map[status] || { cls: 'neutral', text: label || status || 'Unknown', dot: false };
   return (

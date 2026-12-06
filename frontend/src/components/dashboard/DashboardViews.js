@@ -137,27 +137,24 @@ export function OfficialRolePanel({ orders, stats, user }) {
   return (
     <div style={{ marginBottom: '1.25rem' }}>
       <div
-        className="card"
+        className="card gov-banner"
         style={{
           marginBottom: '1rem',
-          background: 'linear-gradient(135deg, #0f294d 0%, #173a6b 100%)',
-          color: '#fff',
-          border: 'none',
         }}
       >
         <div className="row" style={{ justifyContent: 'space-between' }}>
           <div>
-            <div className="badge" style={{ background: 'rgba(255,255,255,0.14)', color: '#fff', marginBottom: '0.5rem' }}>
+            <div className="badge" style={{ background: 'rgba(255,255,255,0.14)', color: '#FFFFFF', marginBottom: '0.5rem' }}>
               Government Official Workspace
             </div>
-            <h2 style={{ color: '#fff', margin: '0 0 0.25rem', fontSize: '1.25rem' }}>
+            <h2 style={{ color: '#FFFFFF', margin: '0 0 0.25rem', fontSize: '1.25rem' }}>
               Welcome, {user?.name}
             </h2>
-            <p style={{ margin: 0, color: '#cbd5e1', fontSize: '0.88rem' }}>
+            <p style={{ margin: 0, color: '#CBD5E1', fontSize: '0.88rem' }}>
               {user?.dept} · Scoped to orders owned by your department. Upload circulars, initiate translations, and request publication.
             </p>
           </div>
-          <Link href="/dashboard/new" className="btn" style={{ background: '#fff', color: 'var(--navy)', borderColor: '#fff' }}>
+          <Link href="/dashboard/new" className="btn" style={{ background: '#FFFFFF', color: '#142B4A', borderColor: '#FFFFFF' }}>
             <PlusIcon size={16} /> Upload New Order
           </Link>
         </div>
