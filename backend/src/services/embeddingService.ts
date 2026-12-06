@@ -119,7 +119,7 @@ export async function generateEmbedding(
 
   if (provider === 'gemini' && env.geminiApiKey) {
     try {
-      const model = options.model || env.embeddingModel || 'text-embedding-004';
+      const model = options.model || env.embeddingModel || 'gemini-embedding-001';
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:embedContent?key=${encodeURIComponent(env.geminiApiKey)}`;
       const data = await fetchJsonWithTimeout(url, {
         method: 'POST',

@@ -274,6 +274,7 @@ describe('Phase 3 RAG AI Document Intelligence, Security & Evaluation Suite', ()
         question: 'What subsidy amount do residential households get under GO-RAG-2026-101?',
         language: 'en',
         orderId: pubOrderEnId,
+        provider: 'extractive',
       });
 
     expect(askRes.status).toBe(200);
@@ -297,7 +298,7 @@ describe('Phase 3 RAG AI Document Intelligence, Security & Evaluation Suite', ()
     const sumRes = await request(app)
       .post('/api/v1/ai/summarize')
       .set('Cookie', citizenCookie)
-      .send({ orderId: pubOrderEnId, language: 'en' });
+      .send({ orderId: pubOrderEnId, language: 'en', provider: 'extractive' });
     expect(sumRes.status).toBe(200);
     interactionIds.push(sumRes.body.data.interactionId);
     expect(sumRes.body.data.summary).toContain('Solar Rooftop Subsidy Circular 2026');
@@ -366,6 +367,7 @@ describe('Phase 3 RAG AI Document Intelligence, Security & Evaluation Suite', ()
       .send({
         question: 'दिल्ली और महाराष्ट्र में सौर पैनल सब्सिडी क्या है?',
         language: 'auto',
+        provider: 'extractive',
       });
     expect(hiAsk.status).toBe(200);
     interactionIds.push(hiAsk.body.data.interactionId);

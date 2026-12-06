@@ -199,7 +199,7 @@ export function createMyMemoryProvider() {
 }
 
 export function createGeminiProvider() {
-  const model = env.geminiModel || 'gemini-2.0-flash';
+  const model = env.geminiModel || 'gemini-3.5-flash-lite';
   const name = 'Gemini';
 
   return {

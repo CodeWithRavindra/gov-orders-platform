@@ -15,7 +15,7 @@ export const env = {
   anthropicApiKey: (process.env.ANTHROPIC_API_KEY || '').trim(),
   anthropicModel: (process.env.ANTHROPIC_MODEL || 'claude-sonnet-5-5').trim(),
   geminiApiKey: (process.env.GEMINI_API_KEY || '').trim(),
-  geminiModel: (process.env.GEMINI_MODEL || 'gemini-2.0-flash').trim(),
+  geminiModel: (process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite').trim(),
   openaiApiKey: (process.env.OPENAI_API_KEY || '').trim(),
   voyageApiKey: (process.env.VOYAGE_API_KEY || '').trim(),
   aiLlmProvider:
@@ -44,7 +44,7 @@ export const env = {
   embeddingModel: (
     process.env.EMBEDDING_MODEL ||
     ((process.env.GEMINI_API_KEY || '').trim()
-      ? 'text-embedding-004'
+      ? 'gemini-embedding-001'
       : (process.env.OPENAI_API_KEY || '').trim()
         ? 'text-embedding-3-small'
         : (process.env.VOYAGE_API_KEY || '').trim()
