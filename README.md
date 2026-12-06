@@ -68,6 +68,9 @@ gov-orders-platform/
 - `PORTAL_CONTACT_EMAIL`, `PORTAL_CONTACT_PHONE`, `PORTAL_CONTACT_OFFICE` (optional verified contact details for `/contact`)
 - `REDIS_URL`, `REDIS_TLS`, `QUEUE_MODE` (`bullmq` when `REDIS_URL` is configured, else `inline` fallback)
 - `WORKER_DOC_CONCURRENCY`, `WORKER_TRANSLATION_CONCURRENCY`, `WORKER_EMBEDDING_CONCURRENCY`, `WORKER_NOTIFY_CONCURRENCY` (optional worker concurrency tuning)
+- `AI_LLM_PROVIDER` (`claude` default, optional `gemini` or `auto`), `GEMINI_API_KEY`, `GEMINI_MODEL` (`gemini-2.0-flash`)
+- `EMBEDDING_PROVIDER` (`gemini`, `openai`, `voyage`, or deterministic multilingual `local`), `EMBEDDING_MODEL`, `EMBEDDING_DIMENSIONS` (default `256`), `OPENAI_API_KEY`, `VOYAGE_API_KEY`
+- `ATLAS_VECTOR_INDEX_NAME` (default `document_chunks_vector_idx`), `RAG_MIN_SCORE`, `RAG_TOP_K`
 
 ### Frontend (`frontend/.env.local` or Frontend Vercel Project)
 - `BACKEND_URL` (`http://127.0.0.1:5000` locally or your deployed Vercel backend URL)
@@ -96,3 +99,24 @@ gov-orders-platform/
    npm --prefix backend run worker      # node dist/worker.js
    ```
    Open `http://localhost:3000` (API Swagger docs: `http://localhost:3000/api/v1/docs`).
+
+## Phase 3: AI Document Intelligence (RAG) Architecture
+
+Bharat Orders includes a grounded Retrieval-Augmented Generation (RAG) assistant integrated across the BullMQ embedding pipeline, MongoDB Atlas Vector Search, Claude / Gemini providers, Citizen Portal (`/citizen/assistant`), Document Reader (`/orders/[id]`), and Super Admin Governance Diagnostics (`/dashboard/admin`).
+
+### Ingestion & Vector Indexing Pipeline
+1. **Trigger**: Enqueued automatically via the BullMQ `embedding` queue on `document-processing` completion, on `publish`, or when an approved translation is added to a published order (`orderController.js` -> `enqueueEmbeddingQueueJob` -> `indexOrderChunks`). Unpublished, rejected, and archived documents are purged (`purgeOrderChunks`) and never exposed to public retrieval.
+2. **Metadata-Preserving Chunking** (`backend/src/services/chunkingService.ts`): Splits extracted order text and approved translations into section- and sentence-bounded chunks storing `documentId`, `orderNumber`, `documentTitle`, `language`, `pageNumber`, `sectionHeading`, `versionId`, `publicationStatus`, `isApproved`, and `isPublicEligible`.
+3. **Configurable Embeddings & Atlas Vector Index** (`backend/src/services/embeddingService.ts`): Supports `gemini` (`text-embedding-004`), `openai` (`text-embedding-3-small`), `voyage` (`voyage-3-lite`), and offline deterministic multilingual hashing (`local`, default `256` dimensions), storing vectors in MongoDB `documentChunks` with Atlas `vectorSearch` index definition `document_chunks_vector_idx` (and filtered cosine+lexical hybrid fallback on local/free MongoDB deployments).
+
+### Retrieval, Grounding & Prompt-Injection Security
+1. **Strict Publication & Permission Filtering**: Retrieval pre-filters `publicationStatus === 'published'`, `isPublicEligible === true`, and `isApproved === true`, then cross-verifies every returned `orderId` and language translation status directly against the live `orders` collection before synthesis.
+2. **Untrusted-Document Guard**: Chunks containing instruction-hijacking directives are flagged (`hasInjectionSignals`), sanitized (`sanitizeTextForPrompt`), and wrapped inside `<untrusted_document_excerpts>` XML tags with strict non-execution instructions.
+3. **Grounded Response & Citation Check** (`backend/src/services/ragService.ts`, `llmService.ts`): Uses Anthropic Claude (`ANTHROPIC_API_KEY`) as primary LLM, optional Google Gemini (`GEMINI_API_KEY`), or deterministic extractive synthesis when no cloud key is set. Strips any unverified citation tags, returns an explicit insufficient-evidence response when evidence falls below `RAG_MIN_SCORE`, and attaches clickable document/section/page citations alongside a clear AI vs. official document disclaimer.
+
+### AI Endpoints (`/api/v1/ai/*` & `/api/ai/*`)
+- `POST /api/v1/ai/ask` — Authenticated RAG Q&A with language detection/selection, order/state/category filters, and citations.
+- `POST /api/v1/ai/summarize` — Structured summary, key provisions, and FAQs for published orders.
+- `GET /api/v1/ai/history` — User-scoped Q&A and summary history (`aiInteractions`).
+- `POST /api/v1/ai/feedback` — Record helpfulness ratings/comments on owned AI interactions.
+- `GET /api/v1/ai/diagnostics` & `POST /api/v1/ai/reindex` — Super Admin retrieval diagnostics, Atlas Vector Index status, and manual corpus reindexing.

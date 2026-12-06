@@ -18,6 +18,7 @@ import publicRoutes from './routes/publicRoutes.js';
 import citizenRoutes from './routes/citizenRoutes.js';
 import adminRoutes from './routes/adminRoutes.js';
 import jobRoutes from './routes/jobRoutes.js';
+import aiRoutes from './routes/aiRoutes.js';
 import streamRoutes from './routes/streamRoutes.js';
 
 const app = express();
@@ -112,6 +113,7 @@ app.use('/api/documents', documentRoutes);
 app.use('/api/translations/jobs', translationJobsRouter);
 app.use('/api/translation-memory', translationMemoryRouter);
 app.use('/api/jobs', jobRoutes);
+app.use('/api/ai', aiRoutes);
 app.get('/api/notifications', asyncHandler(requireAuth), asyncHandler(listStaffNotificationsHandler));
 app.use('/api/public', publicRoutes);
 app.use('/api/citizen', citizenRoutes);

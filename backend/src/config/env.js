@@ -14,6 +14,47 @@ export const env = {
     (!process.env.VERCEL && process.env.NODE_ENV !== 'production' && process.env.ENABLE_DEMO_ACCOUNTS !== 'false'),
   anthropicApiKey: (process.env.ANTHROPIC_API_KEY || '').trim(),
   anthropicModel: (process.env.ANTHROPIC_MODEL || 'claude-sonnet-5-5').trim(),
+  geminiApiKey: (process.env.GEMINI_API_KEY || '').trim(),
+  geminiModel: (process.env.GEMINI_MODEL || 'gemini-2.0-flash').trim(),
+  openaiApiKey: (process.env.OPENAI_API_KEY || '').trim(),
+  voyageApiKey: (process.env.VOYAGE_API_KEY || '').trim(),
+  aiLlmProvider:
+    process.env.AI_LLM_PROVIDER === 'claude' ||
+    process.env.AI_LLM_PROVIDER === 'gemini' ||
+    process.env.AI_LLM_PROVIDER === 'auto'
+      ? process.env.AI_LLM_PROVIDER
+      : (process.env.ANTHROPIC_API_KEY || '').trim()
+        ? 'claude'
+        : (process.env.GEMINI_API_KEY || '').trim()
+          ? 'gemini'
+          : 'auto',
+  embeddingProvider:
+    process.env.EMBEDDING_PROVIDER === 'gemini' ||
+    process.env.EMBEDDING_PROVIDER === 'openai' ||
+    process.env.EMBEDDING_PROVIDER === 'voyage' ||
+    process.env.EMBEDDING_PROVIDER === 'local'
+      ? process.env.EMBEDDING_PROVIDER
+      : (process.env.GEMINI_API_KEY || '').trim()
+        ? 'gemini'
+        : (process.env.OPENAI_API_KEY || '').trim()
+          ? 'openai'
+          : (process.env.VOYAGE_API_KEY || '').trim()
+            ? 'voyage'
+            : 'local',
+  embeddingModel: (
+    process.env.EMBEDDING_MODEL ||
+    ((process.env.GEMINI_API_KEY || '').trim()
+      ? 'text-embedding-004'
+      : (process.env.OPENAI_API_KEY || '').trim()
+        ? 'text-embedding-3-small'
+        : (process.env.VOYAGE_API_KEY || '').trim()
+          ? 'voyage-3-lite'
+          : 'bharat-hash-256')
+  ).trim(),
+  embeddingDimensions: Math.max(64, Math.min(3072, Number(process.env.EMBEDDING_DIMENSIONS) || 256)),
+  atlasVectorIndexName: (process.env.ATLAS_VECTOR_INDEX_NAME || 'document_chunks_vector_idx').trim(),
+  ragMinScore: Math.max(0.05, Math.min(0.95, Number(process.env.RAG_MIN_SCORE) || 0.2)),
+  ragTopK: Math.max(1, Math.min(20, Number(process.env.RAG_TOP_K) || 6)),
   googleClientId: (process.env.GOOGLE_CLIENT_ID || '').trim(),
   googleClientSecret: (process.env.GOOGLE_CLIENT_SECRET || '').trim(),
   adminGoogleEmails: (process.env.ADMIN_GOOGLE_EMAILS || '')

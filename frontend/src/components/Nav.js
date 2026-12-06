@@ -23,6 +23,7 @@ const PORTAL_LINKS = [
   { href: '/departments', label: 'Departments' },
   { href: '/categories', label: 'Categories' },
   { href: '/notifications', label: 'Notifications' },
+  { href: '/citizen/assistant', label: 'AI Assistant' },
   { href: '/about', label: 'About Us' },
   { href: '/help', label: 'Help Centre' },
   { href: '/contact', label: 'Contact Us' },

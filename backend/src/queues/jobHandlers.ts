@@ -8,6 +8,7 @@ import { translateFields, translateParagraph } from '../services/translateServic
 import { getTranslationProvider } from '../services/translationProvidersService.js';
 import { analyzeTranslationQuality, splitParagraphs } from '../services/translationQualityService.js';
 import { emitJobProgress } from '../services/eventService.js';
+import { indexOrderChunks } from '../services/ragService.js';
 import { ROLES } from '../services/rbacService.js';
 import { QUEUE_NAMES } from './constants.js';
 
@@ -586,7 +587,7 @@ export async function handleEmbeddingJob(data: {
   orderId: string;
   processingVersion?: number;
 }) {
-  const { orders, jobs, documentChunks } = await getCollections();
+  const { orders, jobs } = await getCollections();
   const job = await jobs.findOne({ id: data.jobId });
   if (job?.status === 'cancelled') return { skipped: true, reason: 'cancelled' };
 
@@ -609,44 +610,25 @@ export async function handleEmbeddingJob(data: {
   await updateJobState(data.jobId, {
     status: 'running',
     stage: 'embedding',
-    progress: { percent: 50, stepLabel: 'Chunking document text for indexing' },
+    progress: { percent: 45, stepLabel: 'Chunking document text & generating vector embeddings' },
   });
 
-  const paragraphs = splitParagraphs(order.content);
+  const indexed = await indexOrderChunks(order, version);
   const now = new Date().toISOString();
-  for (let i = 0; i < paragraphs.length; i++) {
-    const chunkId = `chunk-${order.id}-v${version}-${i}`;
-    await documentChunks.updateOne(
-      { id: chunkId },
-      {
-        $set: {
-          id: chunkId,
-          orderId: order.id,
-          orderNumber: order.number,
-          processingVersion: version,
-          chunkIndex: i,
-          language: order.sourceLanguage || 'en',
-          text: paragraphs[i],
-          department: order.department,
-          category: order.category,
-          states: order.states || [],
-          status: order.status,
-          updatedAt: now,
-        },
-        $setOnInsert: { createdAt: now },
-      },
-      { upsert: true }
-    );
-  }
 
   await updateJobState(data.jobId, {
     status: 'completed',
     stage: 'completed',
-    progress: { percent: 100, stepLabel: `Indexed ${paragraphs.length} document chunk(s)` },
+    progress: {
+      percent: 100,
+      stepLabel: indexed.skipped
+        ? `Skipped public RAG index (${indexed.reason})`
+        : `Indexed ${indexed.indexedCount} vector chunk(s)`,
+    },
     completedAt: now,
   });
 
-  return { ok: true, chunks: paragraphs.length };
+  return { ok: true, chunks: indexed.indexedCount, ...indexed };
 }
 
 export async function handleNotificationsJob(data: {

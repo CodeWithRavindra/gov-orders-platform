@@ -25,6 +25,7 @@ export function AdminGovernanceClient({ initialUser }) {
   const [feedbackList, setFeedbackList] = useState([]);
   const [enquiriesList, setEnquiriesList] = useState([]);
   const [announcementsList, setAnnouncementsList] = useState([]);
+  const [ragDiagnostics, setRagDiagnostics] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
@@ -58,7 +59,7 @@ export function AdminGovernanceClient({ initialUser }) {
   const loadAll = useCallback(async () => {
     try {
       setError('');
-      const [uRes, oRes, sRes, gRes, tmRes, anRes, fbRes, enqRes, annRes] = await Promise.all([
+      const [uRes, oRes, sRes, gRes, tmRes, anRes, fbRes, enqRes, annRes, ragRes] = await Promise.all([
         fetch('/api/admin/users'),
         fetch('/api/orders'),
         fetch('/api/admin/settings'),
@@ -68,6 +69,7 @@ export function AdminGovernanceClient({ initialUser }) {
         fetch('/api/admin/feedback'),
         fetch('/api/admin/enquiries'),
         fetch('/api/admin/announcements'),
+        fetch('/api/v1/ai/diagnostics'),
       ]);
       if (uRes.status === 401 || oRes.status === 401) {
         location.href = '/login';
@@ -86,6 +88,7 @@ export function AdminGovernanceClient({ initialUser }) {
       const fbData = fbRes.ok ? await fbRes.json() : { items: [] };
       const enqData = enqRes.ok ? await enqRes.json() : { items: [] };
       const annData = annRes.ok ? await annRes.json() : { items: [] };
+      const ragData = ragRes.ok ? await ragRes.json() : null;
 
       setUsers(uData.users || []);
       setAuditLogs(uData.auditLogs || []);
@@ -97,6 +100,7 @@ export function AdminGovernanceClient({ initialUser }) {
       setFeedbackList(fbData.items || []);
       setEnquiriesList(enqData.items || []);
       setAnnouncementsList(annData.items || []);
+      setRagDiagnostics(ragData?.data || ragData);
     } catch (e) {
       setError(e.message || 'Unable to load governance console.');
     } finally {
@@ -459,6 +463,7 @@ export function AdminGovernanceClient({ initialUser }) {
                   { id: 'notices', label: `Announcements (${announcementsList.length})` },
                   { id: 'glossary', label: `Glossary (${glossary.length})` },
                   { id: 'tm', label: `Translation Memory (${tmEntries.length})` },
+                  { id: 'rag', label: 'AI & RAG Diagnostics' },
                   { id: 'settings', label: 'Departments, Categories & Settings' },
                   { id: 'audit', label: `Audit Log (${auditLogs.length})` },
                 ].map((t) => (
@@ -1219,6 +1224,117 @@ export function AdminGovernanceClient({ initialUser }) {
                           <td><span className="badge neutral num">{log.action}</span></td>
                           <td className="num">{log.target}</td>
                           <td className="mut">{log.details || '—'}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {tab === 'rag' && ragDiagnostics && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+              <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
+                <div>
+                  <h3 style={{ margin: 0, color: 'var(--navy)' }}>RAG Retrieval &amp; Atlas Vector Index Diagnostics</h3>
+                  <p className="mut" style={{ margin: '0.2rem 0 0', fontSize: '0.84rem' }}>
+                    Provider: <strong>{ragDiagnostics.config?.aiLlmProvider}</strong> · Embeddings:{' '}
+                    <strong>{ragDiagnostics.config?.embeddingProvider}</strong> ({ragDiagnostics.config?.embeddingModel},{' '}
+                    {ragDiagnostics.config?.embeddingDimensions}d) · Index:{' '}
+                    <span className="badge info num">{ragDiagnostics.vectorIndex?.status}</span>
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="btn pri sm"
+                  disabled={busy}
+                  onClick={async () => {
+                    setBusy(true);
+                    try {
+                      const res = await fetch('/api/v1/ai/reindex', { method: 'POST' });
+                      const j = await res.json();
+                      if (!res.ok) throw new Error(j.error || 'Reindex failed');
+                      const d = j.data || j;
+                      toast({
+                        type: 'success',
+                        title: 'Corpus Reindexed',
+                        message: `Indexed ${d.totalChunks} chunk(s) across ${d.reindexedOrders} published order(s).`,
+                      });
+                      await loadAll();
+                    } catch (err) {
+                      toast({ type: 'error', title: 'Reindex Error', message: err.message });
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                >
+                  <RefreshIcon size={13} /> Reindex Published Orders
+                </button>
+              </div>
+
+              <div className="kpi-grid">
+                <div className="kpi-card">
+                  <div className="mut" style={{ fontSize: '0.78rem' }}>Public Eligible Chunks</div>
+                  <div className="kpi-value">{ragDiagnostics.corpus?.publicEligibleChunks ?? 0}</div>
+                  <div className="mut" style={{ fontSize: '0.75rem' }}>
+                    Across {ragDiagnostics.corpus?.publishedOrdersCount ?? 0} published order(s)
+                  </div>
+                </div>
+                <div className="kpi-card">
+                  <div className="mut" style={{ fontSize: '0.78rem' }}>Non-Public Chunks Held</div>
+                  <div className="kpi-value">{ragDiagnostics.corpus?.nonPublicChunks ?? 0}</div>
+                  <div className="mut" style={{ fontSize: '0.75rem' }}>Excluded from citizen RAG retrieval</div>
+                </div>
+                <div className="kpi-card">
+                  <div className="mut" style={{ fontSize: '0.78rem' }}>Prompt Injection Signals Flagged</div>
+                  <div className="kpi-value" style={{ color: ragDiagnostics.corpus?.injectionFlaggedChunks ? 'var(--amb)' : 'var(--grn)' }}>
+                    {ragDiagnostics.corpus?.injectionFlaggedChunks ?? 0}
+                  </div>
+                  <div className="mut" style={{ fontSize: '0.75rem' }}>Sanitized before LLM invocation</div>
+                </div>
+                <div className="kpi-card">
+                  <div className="mut" style={{ fontSize: '0.78rem' }}>Q&amp;A Helpfulness</div>
+                  <div className="kpi-value">
+                    {ragDiagnostics.metrics?.helpfulCount ?? 0} / {(ragDiagnostics.metrics?.helpfulCount ?? 0) + (ragDiagnostics.metrics?.unhelpfulCount ?? 0)}
+                  </div>
+                  <div className="mut" style={{ fontSize: '0.75rem' }}>
+                    {ragDiagnostics.metrics?.insufficientCount ?? 0} insufficient-evidence guards
+                  </div>
+                </div>
+              </div>
+
+              <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
+                <div style={{ padding: '0.75rem 1rem', borderBottom: '1px solid var(--line)', fontWeight: 700, color: 'var(--navy)' }}>
+                  Recent RAG Interactions ({ragDiagnostics.recentInteractions?.length || 0})
+                </div>
+                <div className="table-wrap">
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th>Question</th>
+                        <th>Lang</th>
+                        <th>Mode</th>
+                        <th>Top Score</th>
+                        <th>Evidence</th>
+                        <th>Feedback</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(ragDiagnostics.recentInteractions || []).map((item) => (
+                        <tr key={item.id}>
+                          <td style={{ maxWidth: 320 }}>{item.question}</td>
+                          <td className="num">{item.language}</td>
+                          <td className="mut num" style={{ fontSize: '0.76rem' }}>{item.diagnostics?.retrievalMode || item.provider}</td>
+                          <td className="num">{item.diagnostics?.topScore ?? '—'}</td>
+                          <td>
+                            <span className={`badge ${item.insufficientEvidence ? 'pending' : 'approved'}`}>
+                              {item.insufficientEvidence ? 'Insufficient' : 'Grounded'}
+                            </span>
+                          </td>
+                          <td>
+                            {item.feedback ? (item.feedback.helpful ? 'Helpful' : 'Not Helpful') : '—'}
+                          </td>
                         </tr>
                       ))}
                     </tbody>

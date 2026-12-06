@@ -564,6 +564,12 @@ export function CitizenDashboardClient({ initialUser }) {
             </div>
 
             <div className="row" style={{ gap: '0.65rem', flexWrap: 'wrap' }}>
+              <Link href="/citizen/assistant" className="card card-hover" style={{ padding: '0.65rem 0.95rem', minWidth: 150, textAlign: 'left', borderLeft: '4px solid var(--brand-solid)' }}>
+                <div className="mut" style={{ fontSize: '0.73rem' }}>AI Document Assistant</div>
+                <div style={{ fontSize: '1.05rem', fontWeight: 700, color: 'var(--brand-solid)', display: 'flex', alignItems: 'center', gap: 5, marginTop: 4 }}>
+                  <MessageSquareIcon size={15} /> Ask Questions
+                </div>
+              </Link>
               <button type="button" className="card card-hover" onClick={() => setTab('all')} style={{ padding: '0.65rem 0.95rem', minWidth: 112, textAlign: 'left', cursor: 'pointer' }}>
                 <div className="mut" style={{ fontSize: '0.73rem' }}>Published</div>
                 <div className="num" style={{ fontSize: '1.4rem', fontWeight: 700, color: 'var(--navy)' }}>{counts.all}</div>

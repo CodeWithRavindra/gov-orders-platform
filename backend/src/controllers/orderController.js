@@ -17,6 +17,8 @@ import {
   splitParagraphs,
 } from '../services/translationQualityService.js';
 import { enqueueTranslationJob } from '../services/translationJobsService.js';
+import { enqueueEmbeddingQueueJob } from '../queues/queueManager.js';
+import { purgeOrderChunks } from '../services/ragService.js';
 import { findAllScopedOrders, findOrdersPaginated } from '../repositories/orderRepository.js';
 import { bus } from '../services/eventService.js';
 
@@ -556,6 +558,14 @@ export async function patchOrder(req, res) {
       }
     );
     const tmAdded = await recordApprovedTranslationMemory(o, b.lang, req.user);
+    if (o.status === 'published') {
+      await enqueueEmbeddingQueueJob({
+        orderId: o.id,
+        processingVersion: o.processingVersion || 1,
+        forceReindex: true,
+        immediateIfInline: true,
+      }).catch(() => {});
+    }
     await appendAuditLog(req.user, 'TRANSLATION_APPROVED', `${o.number}:${b.lang}`, `TM entries saved: ${tmAdded}`);
     return res.json(await orders.findOne({ id: o.id }));
   }
@@ -581,6 +591,7 @@ export async function patchOrder(req, res) {
         },
       }
     );
+    await purgeOrderChunks(o.id, b.lang).catch(() => {});
     await appendAuditLog(req.user, 'TRANSLATION_REJECTED', `${o.number}:${b.lang}`, reason);
     return res.json(await orders.findOne({ id: o.id }));
   }
@@ -620,6 +631,12 @@ export async function patchOrder(req, res) {
         },
       }
     );
+    await enqueueEmbeddingQueueJob({
+      orderId: o.id,
+      processingVersion: o.processingVersion || 1,
+      forceReindex: true,
+      immediateIfInline: true,
+    }).catch(() => {});
     await appendAuditLog(req.user, 'ORDER_PUBLISHED', o.number);
     bus.emit('pub', { id: o.id, title: o.title, number: o.number, states: o.states });
     return res.json(await orders.findOne({ id: o.id }));
@@ -644,6 +661,7 @@ export async function patchOrder(req, res) {
         },
       }
     );
+    await purgeOrderChunks(o.id).catch(() => {});
     await appendAuditLog(req.user, 'ORDER_UNPUBLISHED', o.number);
     return res.json(await orders.findOne({ id: o.id }));
   }
@@ -667,6 +685,7 @@ export async function patchOrder(req, res) {
         },
       }
     );
+    await purgeOrderChunks(o.id).catch(() => {});
     await appendAuditLog(req.user, 'ORDER_ARCHIVED', o.number);
     return res.json(await orders.findOne({ id: o.id }));
   }

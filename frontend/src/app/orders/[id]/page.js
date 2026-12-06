@@ -69,6 +69,10 @@ export default function PublicOrderDetailPage() {
   const [fbBusy, setFbBusy] = useState(false);
   const [fbErr, setFbErr] = useState('');
 
+  const [aiSummary, setAiSummary] = useState(null);
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiErr, setAiErr] = useState('');
+
   const { toast } = useToast();
 
   const load = useCallback(async () => {
@@ -491,6 +495,70 @@ export default function PublicOrderDetailPage() {
                 </div>
               </div>
             )}
+
+            {/* AI Document Summary & FAQs (Grounded RAG) */}
+            <div className="card no-print" style={{ borderLeft: '4px solid var(--brand-solid)' }}>
+              <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                <h3 style={{ margin: 0, fontSize: '1rem', color: 'var(--navy)', display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <MessageSquareIcon size={16} /> AI Summary &amp; Frequently Asked Questions
+                </h3>
+                <div className="row" style={{ gap: '0.45rem' }}>
+                  {user ? (
+                    <button
+                      type="button"
+                      className="btn sm pri"
+                      disabled={aiBusy}
+                      onClick={async () => {
+                        setAiBusy(true);
+                        setAiErr('');
+                        try {
+                          const r = await fetch('/api/v1/ai/summarize', {
+                            method: 'POST',
+                            headers: { 'content-type': 'application/json' },
+                            body: JSON.stringify({ orderId: doc.id, language: activeLang }),
+                          });
+                          const j = await r.json().catch(() => ({}));
+                          if (!r.ok) throw new Error(j.message || j.error || 'Summary unavailable.');
+                          setAiSummary(j.data || j);
+                        } catch (err) {
+                          setAiErr(err.message || 'Could not generate AI summary.');
+                        } finally {
+                          setAiBusy(false);
+                        }
+                      }}
+                    >
+                      {aiBusy ? 'Summarizing…' : aiSummary ? 'Regenerate AI Summary' : 'Generate AI Summary & FAQs'}
+                    </button>
+                  ) : (
+                    <Link href={`/login?portal=user&next=${encodeURIComponent(`/orders/${doc.id}`)}`} className="btn sm pri">
+                      Sign in for AI Summary
+                    </Link>
+                  )}
+                  <Link href={`/citizen/assistant?orderId=${encodeURIComponent(doc.id)}&lang=${encodeURIComponent(activeLang)}`} className="btn sm">
+                    Ask AI Assistant <ArrowRightIcon size={12} />
+                  </Link>
+                </div>
+              </div>
+              <p className="mut" style={{ fontSize: '0.8rem', margin: '0.4rem 0 0' }}>
+                AI explanations are derived solely from verified published order text. Verify binding clauses above.
+              </p>
+              {aiErr && <AlertBanner type="danger" message={aiErr} />}
+              {aiSummary && (
+                <div style={{ marginTop: '0.8rem', display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+                  <p style={{ margin: 0, lineHeight: 1.6 }}>{aiSummary.summary}</p>
+                  {aiSummary.faqs?.length > 0 && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+                      {aiSummary.faqs.map((faq, idx) => (
+                        <div key={idx} style={{ padding: '0.55rem 0.7rem', borderRadius: 6, background: 'var(--surface-muted)', border: '1px solid var(--line)', fontSize: '0.84rem' }}>
+                          <div style={{ fontWeight: 700, color: 'var(--navy)' }}>{faq.question}</div>
+                          <div style={{ marginTop: 2 }}>{faq.answer}</div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
 
           {/* Right Verification, Metadata, Feedback & Related Sidebar */}

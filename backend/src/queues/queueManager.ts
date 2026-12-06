@@ -340,9 +340,13 @@ export async function enqueueTranslationQueueJob({
 export async function enqueueEmbeddingQueueJob({
   orderId,
   processingVersion = 1,
+  forceReindex = false,
+  immediateIfInline = false,
 }: {
   orderId: string;
   processingVersion?: number;
+  forceReindex?: boolean;
+  immediateIfInline?: boolean;
 }) {
   const { orders, jobs } = await getCollections();
   const order = await orders.findOne({ id: orderId });
@@ -350,12 +354,16 @@ export async function enqueueEmbeddingQueueJob({
 
   const ver = Number(processingVersion || order.processingVersion || 1);
   const idempotencyKey = `${QUEUE_NAMES.EMBEDDING}:${order.id}:v${ver}`;
-  const existing = await jobs.findOne({ idempotencyKey, status: { $in: ['queued', 'running'] } });
-  if (existing) return existing;
+  if (!forceReindex) {
+    const existing = await jobs.findOne({ idempotencyKey, status: { $in: ['queued', 'running'] } });
+    if (existing) return existing;
+  }
 
   const now = new Date().toISOString();
   const jobId = makeJobId('emb');
-  const bullJobId = `${QUEUE_NAMES.EMBEDDING}_${order.id}_v${ver}`;
+  const bullJobId = forceReindex
+    ? `${QUEUE_NAMES.EMBEDDING}_${order.id}_v${ver}_${jobId}`
+    : `${QUEUE_NAMES.EMBEDDING}_${order.id}_v${ver}`;
   const job = {
     id: jobId,
     queue: QUEUE_NAMES.EMBEDDING,
@@ -366,10 +374,10 @@ export async function enqueueEmbeddingQueueJob({
     processingVersion: ver,
     status: 'queued',
     stage: 'embedding',
-    progress: { percent: 0, stepLabel: 'Queued for text indexing' },
+    progress: { percent: 0, stepLabel: 'Queued for RAG chunk & vector indexing' },
     attemptsMade: 0,
     maxAttempts: DEFAULT_BULLMQ_JOB_OPTIONS.attempts,
-    payload: {},
+    payload: { forceReindex: Boolean(forceReindex) },
     error: null,
     failureHistory: [],
     createdBy: 'System',
@@ -383,6 +391,8 @@ export async function enqueueEmbeddingQueueJob({
   const q = getBullQueue(QUEUE_NAMES.EMBEDDING);
   if (q) {
     await q.add(QUEUE_NAMES.EMBEDDING, { jobId, orderId: order.id, processingVersion: ver }, { jobId: bullJobId });
+  } else if (immediateIfInline) {
+    await handleEmbeddingJob({ jobId, orderId: order.id, processingVersion: ver }).catch(() => {});
   } else {
     setTimeout(() => {
       handleEmbeddingJob({ jobId, orderId: order.id, processingVersion: ver }).catch(() => {});

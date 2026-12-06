@@ -17,6 +17,7 @@ export async function getCollections() {
     translationJobs: db.collection('translationJobs'),
     jobs: db.collection('jobs'),
     documentChunks: db.collection('documentChunks'),
+    aiInteractions: db.collection('aiInteractions'),
     notifications: db.collection('notifications'),
     feedback: db.collection('feedback'),
     enquiries: db.collection('enquiries'),
