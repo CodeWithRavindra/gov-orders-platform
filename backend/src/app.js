@@ -9,6 +9,7 @@ import orderRoutes from './routes/orderRoutes.js';
 import documentRoutes from './routes/documentRoutes.js';
 import { translationJobsRouter, translationMemoryRouter } from './routes/translationRoutes.js';
 import publicRoutes from './routes/publicRoutes.js';
+import citizenRoutes from './routes/citizenRoutes.js';
 import adminRoutes from './routes/adminRoutes.js';
 import streamRoutes from './routes/streamRoutes.js';
 
@@ -63,6 +64,7 @@ app.use('/api/documents', documentRoutes);
 app.use('/api/translations/jobs', translationJobsRouter);
 app.use('/api/translation-memory', translationMemoryRouter);
 app.use('/api/public', publicRoutes);
+app.use('/api/citizen', citizenRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/stream', streamRoutes);
 
