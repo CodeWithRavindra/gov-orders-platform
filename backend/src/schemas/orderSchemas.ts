@@ -51,7 +51,7 @@ export const createOrderBodySchema = z.object({
   assignedReviewerId: safeIdString.nullable().optional(),
   asyncTranslation: z.boolean().optional(),
   saveAsDraft: z.boolean().optional(),
-  provider: z.enum(['Claude', 'MyMemory']).nullable().optional(),
+  provider: z.enum(['Claude', 'Gemini', 'MyMemory']).nullable().optional(),
 });
 
 export const patchOrderBodySchema = z.object({
@@ -73,7 +73,7 @@ export const patchOrderBodySchema = z.object({
   paragraphIndex: z.coerce.number().int().min(0).max(5000).optional(),
   translateNow: z.boolean().optional(),
   asyncTranslation: z.boolean().optional(),
-  provider: z.enum(['Claude', 'MyMemory']).nullable().optional(),
+  provider: z.enum(['Claude', 'Gemini', 'MyMemory']).nullable().optional(),
   expectedVersion: z.coerce.number().int().min(1).optional(),
   idempotencyKey: z.string().trim().max(128).optional(),
   publishAt: z.string().trim().max(64).optional(),

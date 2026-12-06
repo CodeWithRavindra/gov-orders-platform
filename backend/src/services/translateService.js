@@ -66,7 +66,7 @@ export async function translateParagraph({
   const activeProvider = provider || getTranslationProvider();
 
   try {
-    const useTokenGuard = activeProvider.name !== 'Claude';
+    const useTokenGuard = activeProvider.name !== 'Claude' && activeProvider.name !== 'Gemini';
     let textToSend = paragraph;
     let replacements = [];
 

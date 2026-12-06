@@ -198,12 +198,97 @@ export function createMyMemoryProvider() {
   };
 }
 
+export function createGeminiProvider() {
+  const model = env.geminiModel || 'gemini-2.0-flash';
+  const name = 'Gemini';
+
+  return {
+    name,
+    model,
+    async translate({ text, sourceCode, targetCode, glossaryEntries = [], timeoutMs = 25000 }) {
+      const srcName = LANG_NAMES[sourceCode] || 'English';
+      const tgtName = LANG_NAMES[targetCode] || targetCode;
+
+      const glossaryBlock = glossaryEntries.length
+        ? `\nOfficial Terminology Glossary (use these exact translations):\n${glossaryEntries
+            .map((g) => `- "${g.sourceTerm}" => "${g.targetTerm}"`)
+            .join('\n')}`
+        : '';
+
+      const systemPrompt =
+        'You are a certified translator of Indian government orders. Translate faithfully and formally. ' +
+        'Preserve numbers, dates, government reference numbers, names, section numbering, legal references, tables, headings, and placeholders like [[GOV_0]]. ' +
+        'Output only the translation.' +
+        glossaryBlock;
+
+      return withRetries(
+        async () => {
+          const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+            model
+          )}:generateContent?key=${encodeURIComponent(env.geminiApiKey)}`;
+          const r = await fetchWithTimeout(
+            url,
+            {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({
+                systemInstruction: { parts: [{ text: systemPrompt }] },
+                contents: [
+                  {
+                    role: 'user',
+                    parts: [{ text: `Translate from ${srcName} into ${tgtName}:\n\n${text}` }],
+                  },
+                ],
+                generationConfig: { temperature: 0.1, maxOutputTokens: 4000 },
+              }),
+            },
+            timeoutMs
+          );
+
+          const j = await r.json().catch(() => ({}));
+          if (!r.ok) {
+            const retryable = r.status === 429 || r.status >= 500;
+            const err = new TranslationProviderError(j.error?.message || `Gemini API HTTP ${r.status}`, {
+              provider: name,
+              code: r.status === 429 ? 'RATE_LIMITED' : 'API_ERROR',
+              status: r.status,
+              retryable,
+            });
+            const ra = Number(r.headers.get('retry-after'));
+            if (ra) err.retryAfterSeconds = ra;
+            throw err;
+          }
+
+          const out = (j.candidates?.[0]?.content?.parts || [])
+            .map((p) => p.text || '')
+            .join('')
+            .trim();
+          if (!out) {
+            throw new TranslationProviderError('Gemini returned empty translation output.', {
+              provider: name,
+              code: 'EMPTY_OUTPUT',
+              retryable: false,
+            });
+          }
+          return { text: out, provider: name, model };
+        },
+        { maxRetries: 2, provider: name }
+      );
+    },
+  };
+}
+
 export function getTranslationProvider(preferred) {
   if (preferred === 'Claude' && env.anthropicApiKey) {
     return createAnthropicProvider();
   }
+  if (preferred === 'Gemini' && env.geminiApiKey) {
+    return createGeminiProvider();
+  }
   if (preferred === 'MyMemory') {
     return createMyMemoryProvider();
   }
-  return env.anthropicApiKey ? createAnthropicProvider() : createMyMemoryProvider();
+  if (env.anthropicApiKey) return createAnthropicProvider();
+  if (env.geminiApiKey) return createGeminiProvider();
+  return createMyMemoryProvider();
 }

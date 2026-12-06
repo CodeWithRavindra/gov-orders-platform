@@ -9,7 +9,7 @@ export const createTranslationJobBodySchema = z.object({
   orderId: safeIdString,
   languages: z.array(languageCodeSchema).optional(),
   onlyFailed: z.boolean().optional().default(false),
-  provider: z.enum(['Claude', 'MyMemory']).nullable().optional(),
+  provider: z.enum(['Claude', 'Gemini', 'MyMemory']).nullable().optional(),
 });
 
 export const translationMemoryQuerySchema = z.object({
