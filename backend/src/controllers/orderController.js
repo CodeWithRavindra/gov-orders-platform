@@ -17,8 +17,24 @@ import {
   splitParagraphs,
 } from '../services/translationQualityService.js';
 import { enqueueTranslationJob } from '../services/translationJobsService.js';
-import { enqueueEmbeddingQueueJob } from '../queues/queueManager.js';
+import {
+  cancelScheduledPublication,
+  enqueueEmbeddingQueueJob,
+  scheduleOrderPublication,
+} from '../queues/queueManager.js';
 import { purgeOrderChunks } from '../services/ragService.js';
+import { AppError } from '../errors/AppError.js';
+import {
+  amendPublishedOrderLifecycle,
+  assertExpectedVersion,
+  markOrderApprovedLifecycle,
+  publishOrderLifecycle,
+  rejectOrderLifecycle,
+  runWithIdempotency,
+  supersedeOrderLifecycle,
+  withdrawOrderLifecycle,
+} from '../services/lifecycleService.js';
+import { getOrderVersionSnapshot, listOrderVersions } from '../services/versioningService.js';
 import { findAllScopedOrders, findOrdersPaginated } from '../repositories/orderRepository.js';
 import { bus } from '../services/eventService.js';
 
@@ -146,6 +162,11 @@ export async function createOrder(req, res) {
     states: b.states,
     languages: b.languages,
     status: isDraft ? 'draft' : 'review',
+    lifecycleState: isDraft ? 'DRAFT' : 'UNDER_REVIEW',
+    recordVersion: 1,
+    currentVersionNumber: 0,
+    currentVersionId: null,
+    publishedSha256: null,
     processingStatus: 'processed',
     processingError: null,
     file: null,
@@ -213,6 +234,17 @@ export async function patchOrder(req, res) {
       error: 'Forbidden: You do not have access to this document.',
     });
   }
+
+  const ifMatchRaw = req.headers['if-match'];
+  const headerVer = ifMatchRaw ? Number(String(ifMatchRaw).replace(/["vW/]/gi, '')) : null;
+  const expectedVer = b.expectedVersion ?? (Number.isFinite(headerVer) && headerVer > 0 ? headerVer : null);
+  assertExpectedVersion(o, expectedVer);
+  const idempotencyKey = req.headers['idempotency-key'] || b.idempotencyKey || null;
+  const currentRecordVersion = Number(o.recordVersion || 1);
+  const versionMatchClause =
+    currentRecordVersion === 1
+      ? { $or: [{ recordVersion: 1 }, { recordVersion: { $exists: false } }] }
+      : { recordVersion: currentRecordVersion };
 
   if (b.action === 'assign_reviewer') {
     if (!hasPermission(req.user, PERMISSIONS.REVIEWER_ASSIGN)) {
@@ -484,7 +516,7 @@ export async function patchOrder(req, res) {
   }
 
   const t = o.translations?.[b.lang];
-  if (o.status === 'published' && b.action !== 'unpublish' && b.action !== 'archive') {
+  if (o.status === 'published' && (b.action === 'edit' || b.action === 'approve' || b.action === 'reject')) {
     return res.status(400).json({ error: 'This order is already published.' });
   }
 
@@ -596,50 +628,172 @@ export async function patchOrder(req, res) {
     return res.json(await orders.findOne({ id: o.id }));
   }
 
-  if (b.action === 'publish') {
-    const pubCheck = evaluatePublishPermission(req.user, o);
-    if (!pubCheck.allowed) return res.status(403).json({ error: pubCheck.reason });
-    if (o.processingStatus === 'failed' || !o.content?.trim()) {
-      return res.status(400).json({
-        error: 'Cannot publish an order whose document extraction or OCR failed.',
-      });
-    }
-    const targetLangs = o.languages || [];
-    if (!targetLangs.length || !targetLangs.every((l) => o.translations?.[l]?.status === 'approved')) {
-      return res.status(400).json({ error: 'Approve every language version before publishing.' });
-    }
-
-    const now = new Date().toISOString();
-    await orders.updateOne(
-      { id: o.id },
-      {
-        $set: {
-          status: 'published',
-          publishedAt: now,
-          updatedAt: now,
-          publishedBy: req.user.name,
-          publishedById: req.user.id,
-          publicationRequested: false,
-        },
-        $push: {
-          versionHistory: {
-            action: 'Published to Public Portal',
-            actorName: req.user.name,
-            actorRole: req.user.role,
-            at: now,
-          },
-        },
-      }
-    );
-    await enqueueEmbeddingQueueJob({
+  if (b.action === 'mark_approved') {
+    const updated = await markOrderApprovedLifecycle({
       orderId: o.id,
-      processingVersion: o.processingVersion || 1,
-      forceReindex: true,
-      immediateIfInline: true,
-    }).catch(() => {});
-    await appendAuditLog(req.user, 'ORDER_PUBLISHED', o.number);
-    bus.emit('pub', { id: o.id, title: o.title, number: o.number, states: o.states });
-    return res.json(await orders.findOne({ id: o.id }));
+      actor: req.user,
+      expectedVersion: expectedVer,
+    });
+    return res.json(updated);
+  }
+
+  if (b.action === 'reject_order') {
+    const updated = await rejectOrderLifecycle({
+      orderId: o.id,
+      reason: b.reason || 'Rejected during review',
+      actor: req.user,
+      expectedVersion: expectedVer,
+    });
+    return res.json(updated);
+  }
+
+  if (b.action === 'schedule_publish' || b.action === 'reschedule_publish') {
+    const out = await runWithIdempotency({
+      idempotencyKey,
+      scope: `order:${b.action}`,
+      orderId: o.id,
+      actorId: req.user.id,
+      requestPayload: { action: b.action, publishAt: b.publishAt, changeSummary: b.changeSummary },
+      execute: async () => {
+        const resSched = await scheduleOrderPublication({
+          orderId: o.id,
+          publishAt: b.publishAt,
+          actor: req.user,
+          expectedVersion: expectedVer,
+          changeSummary: b.changeSummary,
+          reschedule: b.action === 'reschedule_publish',
+        });
+        return { statusCode: 202, body: { ...resSched.order, job: resSched.job } };
+      },
+    });
+    return res.status(out.statusCode).json(out.body);
+  }
+
+  if (b.action === 'cancel_schedule') {
+    const out = await cancelScheduledPublication({
+      orderId: o.id,
+      actor: req.user,
+      expectedVersion: expectedVer,
+      reason: b.reason,
+    });
+    return res.json(out.order);
+  }
+
+  if (b.action === 'publish') {
+    const out = await runWithIdempotency({
+      idempotencyKey,
+      scope: 'order:publish',
+      orderId: o.id,
+      actorId: req.user.id,
+      requestPayload: { action: 'publish', changeSummary: b.changeSummary },
+      execute: async () => {
+        const pub = await publishOrderLifecycle({
+          orderId: o.id,
+          actor: req.user,
+          expectedVersion: expectedVer,
+          changeSummary: b.changeSummary,
+          onPostPublish: async (orderId, processingVersion) => {
+            await enqueueEmbeddingQueueJob({
+              orderId,
+              processingVersion,
+              forceReindex: true,
+              immediateIfInline: true,
+            });
+          },
+        });
+        return { statusCode: 200, body: { ...pub.order, immutableVersion: pub.version } };
+      },
+    });
+    return res.status(out.statusCode).json(out.body);
+  }
+
+  if (b.action === 'amend') {
+    const out = await runWithIdempotency({
+      idempotencyKey,
+      scope: 'order:amend',
+      orderId: o.id,
+      actorId: req.user.id,
+      requestPayload: {
+        title: b.title,
+        content: b.content,
+        changeSummary: b.changeSummary,
+        translationsPatch: b.translationsPatch,
+      },
+      execute: async () => {
+        const amended = await amendPublishedOrderLifecycle({
+          orderId: o.id,
+          actor: req.user,
+          title: b.title,
+          content: b.content,
+          translations: b.translationsPatch,
+          changeSummary: b.changeSummary,
+          expectedVersion: expectedVer,
+          onPostPublish: async (orderId, processingVersion) => {
+            await enqueueEmbeddingQueueJob({
+              orderId,
+              processingVersion,
+              forceReindex: true,
+              immediateIfInline: true,
+            });
+          },
+        });
+        return { statusCode: 200, body: { ...amended.order, immutableVersion: amended.version } };
+      },
+    });
+    return res.status(out.statusCode).json(out.body);
+  }
+
+  if (b.action === 'supersede') {
+    const out = await runWithIdempotency({
+      idempotencyKey,
+      scope: 'order:supersede',
+      orderId: o.id,
+      actorId: req.user.id,
+      requestPayload: {
+        supersededByOrderId: b.supersededByOrderId,
+        supersededByNumber: b.supersededByNumber,
+        reason: b.reason,
+      },
+      execute: async () => {
+        const sup = await supersedeOrderLifecycle({
+          orderId: o.id,
+          supersededByOrderId: b.supersededByOrderId,
+          supersededByNumber: b.supersededByNumber,
+          reason: b.reason,
+          actor: req.user,
+          expectedVersion: expectedVer,
+        });
+        return { statusCode: 200, body: sup };
+      },
+    });
+    return res.status(out.statusCode).json(out.body);
+  }
+
+  if (b.action === 'withdraw') {
+    const out = await runWithIdempotency({
+      idempotencyKey,
+      scope: 'order:withdraw',
+      orderId: o.id,
+      actorId: req.user.id,
+      requestPayload: { reason: b.reason },
+      execute: async () => {
+        const w = await withdrawOrderLifecycle({
+          orderId: o.id,
+          reason: b.reason,
+          actor: req.user,
+          expectedVersion: expectedVer,
+          onCancelSchedule: async (orderId) => {
+            await cancelScheduledPublication({
+              orderId,
+              actor: req.user,
+              reason: b.reason || 'Withdrawn before scheduled publication',
+            });
+          },
+        });
+        return { statusCode: 200, body: w };
+      },
+    });
+    return res.status(out.statusCode).json(out.body);
   }
 
   if (b.action === 'unpublish') {
@@ -647,10 +801,11 @@ export async function patchOrder(req, res) {
       return res.status(403).json({ error: 'Forbidden: Missing unpublish permission.' });
     }
     const now = new Date().toISOString();
-    await orders.updateOne(
-      { id: o.id },
+    const updated = await orders.findOneAndUpdate(
+      { id: o.id, ...versionMatchClause },
       {
-        $set: { status: 'review', publishedAt: null, updatedAt: now },
+        $set: { status: 'review', lifecycleState: 'UNDER_REVIEW', publishedAt: null, updatedAt: now },
+        $inc: { recordVersion: 1 },
         $push: {
           versionHistory: {
             action: 'Unpublished to Review',
@@ -659,11 +814,13 @@ export async function patchOrder(req, res) {
             at: now,
           },
         },
-      }
+      },
+      { returnDocument: 'after' }
     );
+    if (!updated) throw new AppError(409, 'CONCURRENT_MODIFICATION', 'Concurrent modification occurred.');
     await purgeOrderChunks(o.id).catch(() => {});
     await appendAuditLog(req.user, 'ORDER_UNPUBLISHED', o.number);
-    return res.json(await orders.findOne({ id: o.id }));
+    return res.json(updated);
   }
 
   if (b.action === 'archive') {
@@ -671,10 +828,11 @@ export async function patchOrder(req, res) {
       return res.status(403).json({ error: 'Forbidden: Missing archive permission.' });
     }
     const now = new Date().toISOString();
-    await orders.updateOne(
-      { id: o.id },
+    const updated = await orders.findOneAndUpdate(
+      { id: o.id, ...versionMatchClause },
       {
-        $set: { status: 'archived', archivedAt: now, updatedAt: now },
+        $set: { status: 'archived', lifecycleState: 'ARCHIVED', archivedAt: now, updatedAt: now },
+        $inc: { recordVersion: 1 },
         $push: {
           versionHistory: {
             action: 'Archived Document',
@@ -683,11 +841,13 @@ export async function patchOrder(req, res) {
             at: now,
           },
         },
-      }
+      },
+      { returnDocument: 'after' }
     );
+    if (!updated) throw new AppError(409, 'CONCURRENT_MODIFICATION', 'Concurrent modification occurred.');
     await purgeOrderChunks(o.id).catch(() => {});
     await appendAuditLog(req.user, 'ORDER_ARCHIVED', o.number);
-    return res.json(await orders.findOne({ id: o.id }));
+    return res.json(updated);
   }
 
   if (b.action === 'restore') {
@@ -695,10 +855,11 @@ export async function patchOrder(req, res) {
       return res.status(403).json({ error: 'Forbidden: Missing restore permission.' });
     }
     const now = new Date().toISOString();
-    await orders.updateOne(
-      { id: o.id },
+    const updated = await orders.findOneAndUpdate(
+      { id: o.id, ...versionMatchClause },
       {
-        $set: { status: 'review', archivedAt: null, updatedAt: now },
+        $set: { status: 'review', lifecycleState: 'UNDER_REVIEW', archivedAt: null, updatedAt: now },
+        $inc: { recordVersion: 1 },
         $push: {
           versionHistory: {
             action: 'Restored from Archive to Review',
@@ -707,10 +868,12 @@ export async function patchOrder(req, res) {
             at: now,
           },
         },
-      }
+      },
+      { returnDocument: 'after' }
     );
+    if (!updated) throw new AppError(409, 'CONCURRENT_MODIFICATION', 'Concurrent modification occurred.');
     await appendAuditLog(req.user, 'ORDER_RESTORED', o.number);
-    return res.json(await orders.findOne({ id: o.id }));
+    return res.json(updated);
   }
 
   if (b.action === 'submit_draft') {
@@ -721,10 +884,11 @@ export async function patchOrder(req, res) {
       return res.status(400).json({ error: 'Only draft orders can be submitted.' });
     }
     const now = new Date().toISOString();
-    await orders.updateOne(
-      { id: o.id },
+    const updated = await orders.findOneAndUpdate(
+      { id: o.id, status: 'draft', ...versionMatchClause },
       {
-        $set: { status: 'review', updatedAt: now },
+        $set: { status: 'review', lifecycleState: 'UNDER_REVIEW', updatedAt: now },
+        $inc: { recordVersion: 1 },
         $push: {
           versionHistory: {
             action: 'Draft Submitted for Translation & Review',
@@ -733,8 +897,10 @@ export async function patchOrder(req, res) {
             at: now,
           },
         },
-      }
+      },
+      { returnDocument: 'after' }
     );
+    if (!updated) throw new AppError(409, 'CONCURRENT_MODIFICATION', 'Concurrent modification occurred.');
     const job = await enqueueTranslationJob({
       orderId: o.id,
       targetLanguages: o.languages || [],
@@ -742,9 +908,76 @@ export async function patchOrder(req, res) {
       preferredProvider: b.provider || null,
     });
     await appendAuditLog(req.user, 'DRAFT_SUBMITTED', o.number);
-    const updated = await orders.findOne({ id: o.id });
     return res.status(202).json({ ...updated, job });
   }
 
   return res.status(400).json({ error: 'Unknown action' });
+}
+
+export async function getOrderVersionsHandler(req, res) {
+  const { orders } = await getCollections();
+  const o = await orders.findOne({ id: req.params.id });
+  if (!o) return res.status(404).json({ error: 'Order not found' });
+  if (!canAccessOrder(req.user, o)) {
+    return res.status(403).json({ error: 'Forbidden' });
+  }
+  const versions = await listOrderVersions(o.id);
+  return res.json({ orderId: o.id, currentVersionNumber: o.currentVersionNumber || versions[0]?.versionNumber || 0, versions });
+}
+
+export async function getOrderVersionDetailHandler(req, res) {
+  const { orders } = await getCollections();
+  const o = await orders.findOne({ id: req.params.id });
+  if (!o) return res.status(404).json({ error: 'Order not found' });
+  if (!canAccessOrder(req.user, o)) {
+    return res.status(403).json({ error: 'Forbidden' });
+  }
+  const snap = await getOrderVersionSnapshot(o.id, Number(req.params.versionNumber));
+  if (!snap) return res.status(404).json({ error: 'Immutable version snapshot not found' });
+  return res.json(snap);
+}
+
+export async function scheduleOrderHandler(req, res) {
+  const b = req.validated?.body || req.body || {};
+  const { orders } = await getCollections();
+  const o = await orders.findOne({ id: req.params.id });
+  if (!o) return res.status(404).json({ error: 'Order not found' });
+  if (!canAccessOrder(req.user, o)) return res.status(403).json({ error: 'Forbidden' });
+
+  const idempotencyKey = req.headers['idempotency-key'] || b.idempotencyKey || null;
+  const out = await runWithIdempotency({
+    idempotencyKey,
+    scope: 'order:schedule',
+    orderId: o.id,
+    actorId: req.user.id,
+    requestPayload: b,
+    execute: async () => {
+      const sched = await scheduleOrderPublication({
+        orderId: o.id,
+        publishAt: b.publishAt,
+        actor: req.user,
+        expectedVersion: b.expectedVersion,
+        changeSummary: b.changeSummary,
+        reschedule: Boolean(b.reschedule),
+      });
+      return { statusCode: 202, body: { ...sched.order, job: sched.job } };
+    },
+  });
+  return res.status(out.statusCode).json(out.body);
+}
+
+export async function cancelScheduleOrderHandler(req, res) {
+  const { orders } = await getCollections();
+  const o = await orders.findOne({ id: req.params.id });
+  if (!o) return res.status(404).json({ error: 'Order not found' });
+  if (!canAccessOrder(req.user, o)) return res.status(403).json({ error: 'Forbidden' });
+
+  const expectedVer = req.query?.expectedVersion ? Number(req.query.expectedVersion) : null;
+  const out = await cancelScheduledPublication({
+    orderId: o.id,
+    actor: req.user,
+    expectedVersion: expectedVer,
+    reason: req.body?.reason,
+  });
+  return res.json(out.order);
 }

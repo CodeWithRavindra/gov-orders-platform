@@ -35,6 +35,14 @@ export function ReviewOrderClient({ orderId, initialUser }) {
   const [confirmState, setConfirmState] = useState(null);
   const [rejectReason, setRejectReason] = useState('');
   const [rejectModal, setRejectModal] = useState(false);
+  const [scheduleAt, setScheduleAt] = useState('');
+  const [amendModal, setAmendModal] = useState(false);
+  const [amendDraft, setAmendDraft] = useState({ title: '', content: '', changeSummary: '' });
+  const [supersedeModal, setSupersedeModal] = useState(false);
+  const [supersedeForm, setSupersedeForm] = useState({ supersededByNumber: '', reason: '' });
+  const [withdrawModal, setWithdrawModal] = useState(false);
+  const [withdrawReason, setWithdrawReason] = useState('');
+  const [immutableVersions, setImmutableVersions] = useState([]);
   const lastSyncedKeyRef = useRef('');
   const dirtyRef = useRef(false);
   const { toast } = useToast();
@@ -77,6 +85,13 @@ export function ReviewOrderClient({ orderId, initialUser }) {
         const jData = await jobsRes.json();
         setJobs(jData.jobs || []);
       }
+      try {
+        const vRes = await fetch('/api/orders/' + orderId + '/versions');
+        if (vRes.ok) {
+          const vd = await vRes.json();
+          setImmutableVersions(vd.versions || []);
+        }
+      } catch {}
       if (usersRes?.ok) {
         const uData = await usersRes.json();
         setReviewers(
@@ -138,14 +153,20 @@ export function ReviewOrderClient({ orderId, initialUser }) {
       const r = await fetch('/api/orders/' + orderId, {
         method: 'PATCH',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ action, lang, ...extra }),
+        body: JSON.stringify({
+          action,
+          lang,
+          ...(o?.recordVersion ? { expectedVersion: o.recordVersion } : {}),
+          ...extra,
+        }),
       });
       const j = await r.json();
       if (!r.ok) {
-        setM(j.error || 'Action failed.');
-        toast({ type: 'error', title: 'Action denied', message: j.error || 'Unable to update order.' });
+        setM(j.error || j.message || 'Action failed.');
+        toast({ type: 'error', title: 'Action denied', message: j.error || j.message || 'Unable to update order.' });
       } else {
         setO(j);
+        load();
         const labels = {
           edit: `Saved ${LANG_NAMES[lang] || lang} edits`,
           approve: `Approved ${LANG_NAMES[lang] || lang} version & updated Translation Memory`,
@@ -155,6 +176,12 @@ export function ReviewOrderClient({ orderId, initialUser }) {
           request_publication: 'Publication request sent to Super Admin',
           assign_reviewer: `Assigned reviewer: ${j.assignedReviewerName || 'Unassigned'}`,
           publish: `Published live to ${j.states?.length || 0} state(s)`,
+          schedule_publish: 'Publication scheduled',
+          reschedule_publish: 'Publication rescheduled',
+          cancel_schedule: 'Scheduled publication cancelled',
+          amend: 'Published new immutable amendment version',
+          supersede: 'Marked order as superseded',
+          withdraw: 'Withdrew order from public gazette',
           unpublish: 'Order moved back to review',
         };
         toast({ type: 'success', title: labels[action] || 'Updated' });
@@ -318,6 +345,9 @@ export function ReviewOrderClient({ orderId, initialUser }) {
               <div>
                 <div className="row" style={{ gap: '0.5rem', marginBottom: '0.45rem' }}>
                   <StatusBadge status={o.status} />
+                  {o.lifecycleState && <span className="badge info num">{o.lifecycleState}</span>}
+                  {o.currentVersionNumber > 0 && <span className="badge approved num">v{o.currentVersionNumber}</span>}
+                  <span className="badge neutral num" title="Optimistic Concurrency Record Version">rev #{o.recordVersion || 1}</span>
                   {o.processingStatus && <StatusBadge status={o.processingStatus} />}
                   <CategoryBadge category={o.category} />
                   <span className="mut num" style={{ fontWeight: 600 }}>{o.number}</span>
@@ -373,9 +403,29 @@ export function ReviewOrderClient({ orderId, initialUser }) {
                 ) : pub ? (
                   canUnpublish && (
                     <>
+                      <Link href={`/verify/${o.id}`} target="_blank" className="btn sm">
+                        QR Verify Page <ExternalLinkIcon size={12} />
+                      </Link>
                       <button
                         type="button"
-                        className="btn danger"
+                        className="btn sm"
+                        disabled={busy}
+                        onClick={() => {
+                          setAmendDraft({ title: o.title, content: o.content, changeSummary: '' });
+                          setAmendModal(true);
+                        }}
+                      >
+                        Amend (Publish v{(o.currentVersionNumber || 1) + 1})
+                      </button>
+                      <button type="button" className="btn sm" disabled={busy} onClick={() => setSupersedeModal(true)}>
+                        Supersede
+                      </button>
+                      <button type="button" className="btn danger sm" disabled={busy} onClick={() => setWithdrawModal(true)}>
+                        Withdraw
+                      </button>
+                      <button
+                        type="button"
+                        className="btn danger sm"
                         disabled={busy}
                         onClick={() =>
                           setConfirmState({
@@ -392,7 +442,7 @@ export function ReviewOrderClient({ orderId, initialUser }) {
                       </button>
                       <button
                         type="button"
-                        className="btn"
+                        className="btn sm"
                         disabled={busy}
                         onClick={() =>
                           setConfirmState({
@@ -409,25 +459,55 @@ export function ReviewOrderClient({ orderId, initialUser }) {
                       </button>
                     </>
                   )
+                ) : o.status === 'scheduled' ? (
+                  canUnpublish && (
+                    <div className="row" style={{ gap: '0.5rem', flexWrap: 'wrap' }}>
+                      <span className="badge pending num">Scheduled: {fmt(o.scheduledPublishAt)}</span>
+                      <button type="button" className="btn danger sm" disabled={busy} onClick={() => act('cancel_schedule', { reason: 'Cancelled by administrator' })}>
+                        Cancel Schedule
+                      </button>
+                    </div>
+                  )
                 ) : (
-                  <button
-                    type="button"
-                    className="btn ok"
-                    disabled={busy || o.status === 'draft' || appr < totalLangs || !pubEval.allowed || o.processingStatus === 'failed'}
-                    title={!pubEval.allowed ? pubEval.reason : appr < totalLangs ? 'Approve all languages first' : ''}
-                    onClick={() =>
-                      setConfirmState({
-                        title: `Publish to ${o.states.length} state portal${o.states.length > 1 ? 's' : ''}?`,
-                        description: 'Citizens across the selected states will receive this verified order live in real time.',
-                        confirmLabel: 'Publish live',
-                        variant: 'ok',
-                        action: 'publish',
-                      })
-                    }
-                  >
-                    <CheckCircleIcon size={16} />
-                    Publish to {o.states.length} state{o.states.length > 1 ? 's' : ''}
-                  </button>
+                  <div className="row" style={{ gap: '0.5rem', flexWrap: 'wrap' }}>
+                    {pubEval.allowed && appr >= totalLangs && o.status !== 'draft' && o.status !== 'withdrawn' && o.status !== 'superseded' && (
+                      <div className="row" style={{ gap: '0.35rem' }}>
+                        <input
+                          type="datetime-local"
+                          value={scheduleAt}
+                          onChange={(e) => setScheduleAt(e.target.value)}
+                          aria-label="Schedule publication date and time"
+                          style={{ width: 'auto', padding: '0.3rem 0.45rem', fontSize: '0.78rem' }}
+                        />
+                        <button
+                          type="button"
+                          className="btn sm"
+                          disabled={busy || !scheduleAt}
+                          onClick={() => act('schedule_publish', { publishAt: new Date(scheduleAt).toISOString() })}
+                        >
+                          Schedule
+                        </button>
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      className="btn ok"
+                      disabled={busy || o.status === 'draft' || o.status === 'withdrawn' || o.status === 'superseded' || appr < totalLangs || !pubEval.allowed || o.processingStatus === 'failed'}
+                      title={!pubEval.allowed ? pubEval.reason : appr < totalLangs ? 'Approve all languages first' : ''}
+                      onClick={() =>
+                        setConfirmState({
+                          title: `Publish to ${o.states.length} state portal${o.states.length > 1 ? 's' : ''}?`,
+                          description: 'Citizens across the selected states will receive this verified order live in real time.',
+                          confirmLabel: 'Publish live',
+                          variant: 'ok',
+                          action: 'publish',
+                        })
+                      }
+                    >
+                      <CheckCircleIcon size={16} />
+                      Publish to {o.states.length} state{o.states.length > 1 ? 's' : ''}
+                    </button>
+                  </div>
                 )}
               </div>
             </div>
@@ -778,6 +858,107 @@ export function ReviewOrderClient({ orderId, initialUser }) {
             onCancel={() => setConfirmState(null)}
             onConfirm={() => confirmState && act(confirmState.action)}
           />
+
+          {immutableVersions.length > 0 && (
+            <div className="card" style={{ marginTop: '1rem' }}>
+              <div className="row" style={{ justifyContent: 'space-between', marginBottom: '0.5rem' }}>
+                <strong style={{ color: 'var(--navy)' }}>Immutable Published Versions ({immutableVersions.length})</strong>
+                <Link href={`/verify/${o.id}`} target="_blank" className="btn ghost sm">
+                  Verify Registry <ExternalLinkIcon size={12} />
+                </Link>
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem', fontSize: '0.82rem' }}>
+                {immutableVersions.map((v) => (
+                  <div key={v.versionId} className="row" style={{ justifyContent: 'space-between', padding: '0.45rem 0.65rem', background: 'var(--surface-muted)', borderRadius: 6 }}>
+                    <span>
+                      <strong className="num">v{v.versionNumber}</strong> · {v.changeSummary} (Published by {v.publishedBy})
+                    </span>
+                    <span className="mut num">{fmt(v.publishedAt)} · {v.sha256?.slice(0, 12)}…</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {amendModal && (
+            <div className="modal-backdrop" role="dialog" aria-modal="true" onClick={() => !busy && setAmendModal(false)}>
+              <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+                <h3 style={{ marginTop: 0 }}>Publish Immutable Amendment (v{(o?.currentVersionNumber || 1) + 1})</h3>
+                <p className="mut">Prior published versions remain preserved intact in version history.</p>
+                <label htmlFor="am-sum">Change summary (required)</label>
+                <input id="am-sum" value={amendDraft.changeSummary} onChange={(e) => setAmendDraft({ ...amendDraft, changeSummary: e.target.value })} placeholder="e.g. Updated subsidy cap in Section 1" />
+                <label htmlFor="am-title">Updated Title</label>
+                <input id="am-title" value={amendDraft.title} onChange={(e) => setAmendDraft({ ...amendDraft, title: e.target.value })} />
+                <label htmlFor="am-content">Amended Official Text</label>
+                <textarea id="am-content" style={{ minHeight: 120 }} value={amendDraft.content} onChange={(e) => setAmendDraft({ ...amendDraft, content: e.target.value })} />
+                <div className="row" style={{ justifyContent: 'flex-end', marginTop: '1rem' }}>
+                  <button type="button" className="btn" onClick={() => setAmendModal(false)}>Cancel</button>
+                  <button
+                    type="button"
+                    className="btn pri"
+                    disabled={busy || amendDraft.changeSummary.trim().length < 3}
+                    onClick={async () => {
+                      await act('amend', amendDraft);
+                      setAmendModal(false);
+                    }}
+                  >
+                    Publish Amendment
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {supersedeModal && (
+            <div className="modal-backdrop" role="dialog" aria-modal="true" onClick={() => !busy && setSupersedeModal(false)}>
+              <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+                <h3 style={{ marginTop: 0 }}>Mark Order as Superseded</h3>
+                <label htmlFor="sup-num">Replacement Order Number</label>
+                <input id="sup-num" value={supersedeForm.supersededByNumber} onChange={(e) => setSupersedeForm({ ...supersedeForm, supersededByNumber: e.target.value })} placeholder="e.g. GO-2026-999" />
+                <label htmlFor="sup-reason">Supersession Reason</label>
+                <input id="sup-reason" value={supersedeForm.reason} onChange={(e) => setSupersedeForm({ ...supersedeForm, reason: e.target.value })} placeholder="Replaced by revised 2026 framework" />
+                <div className="row" style={{ justifyContent: 'flex-end', marginTop: '1rem' }}>
+                  <button type="button" className="btn" onClick={() => setSupersedeModal(false)}>Cancel</button>
+                  <button
+                    type="button"
+                    className="btn danger"
+                    disabled={busy}
+                    onClick={async () => {
+                      await act('supersede', supersedeForm);
+                      setSupersedeModal(false);
+                    }}
+                  >
+                    Confirm Supersede
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {withdrawModal && (
+            <div className="modal-backdrop" role="dialog" aria-modal="true" onClick={() => !busy && setWithdrawModal(false)}>
+              <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+                <h3 style={{ marginTop: 0 }}>Withdraw Order</h3>
+                <p className="mut">Public directory search will remove this order and QR verification will show WITHDRAWN.</p>
+                <label htmlFor="wd-reason">Withdrawal Reason (required)</label>
+                <input id="wd-reason" value={withdrawReason} onChange={(e) => setWithdrawReason(e.target.value)} placeholder="e.g. Superseded pending policy revision" />
+                <div className="row" style={{ justifyContent: 'flex-end', marginTop: '1rem' }}>
+                  <button type="button" className="btn" onClick={() => setWithdrawModal(false)}>Cancel</button>
+                  <button
+                    type="button"
+                    className="btn danger"
+                    disabled={busy || withdrawReason.trim().length < 3}
+                    onClick={async () => {
+                      await act('withdraw', { reason: withdrawReason });
+                      setWithdrawModal(false);
+                    }}
+                  >
+                    Confirm Withdrawal
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
 
           {rejectModal && (
             <div className="modal-backdrop" role="dialog" aria-modal="true" onClick={() => !busy && setRejectModal(false)}>

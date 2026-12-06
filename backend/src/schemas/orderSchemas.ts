@@ -6,7 +6,23 @@ export const listOrdersQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).optional().default(20),
   paginated: z.enum(['0', '1', 'true', 'false']).optional(),
   status: z
-    .enum(['all', 'draft', 'extracted', 'extraction_failed', 'review', 'published', 'archived'])
+    .enum([
+      'all',
+      'draft',
+      'processing',
+      'extracted',
+      'extraction_failed',
+      'failed',
+      'review',
+      'approved',
+      'scheduled',
+      'published',
+      'amended',
+      'superseded',
+      'withdrawn',
+      'rejected',
+      'archived',
+    ])
     .optional(),
   category: z.string().trim().max(80).optional(),
   state: z.string().trim().max(16).optional(),
@@ -58,4 +74,32 @@ export const patchOrderBodySchema = z.object({
   translateNow: z.boolean().optional(),
   asyncTranslation: z.boolean().optional(),
   provider: z.enum(['Claude', 'MyMemory']).nullable().optional(),
+  expectedVersion: z.coerce.number().int().min(1).optional(),
+  idempotencyKey: z.string().trim().max(128).optional(),
+  publishAt: z.string().trim().max(64).optional(),
+  changeSummary: z.string().trim().max(600).optional(),
+  supersededByOrderId: safeIdString.nullable().optional(),
+  supersededByNumber: z.string().trim().max(100).nullable().optional(),
+  translationsPatch: z
+    .record(
+      languageCodeSchema,
+      z.object({
+        title: z.string().max(300).optional(),
+        text: z.string().min(1).max(300000),
+      })
+    )
+    .optional(),
+});
+
+export const schedulePublishBodySchema = z.object({
+  publishAt: z.string().trim().min(10, 'Valid ISO timestamp is required.').max(64),
+  changeSummary: z.string().trim().max(600).optional(),
+  expectedVersion: z.coerce.number().int().min(1).optional(),
+  idempotencyKey: z.string().trim().max(128).optional(),
+  reschedule: z.boolean().optional().default(false),
+});
+
+export const versionNumberParamSchema = z.object({
+  id: safeIdString,
+  versionNumber: z.coerce.number().int().min(1).max(10000),
 });

@@ -13,6 +13,7 @@ import {
 import {
   getPortalStats,
   getPublicContactInfo,
+  getPublicVerificationQrHandler,
   getPublishedOrderDetail,
   getPublishedOrderFile,
   listPublicAnnouncements,
@@ -20,6 +21,7 @@ import {
   lookupPublicEnquiry,
   searchPublishedOrders,
   submitPublicEnquiry,
+  verifyPublicOrderHandler,
 } from '../controllers/publicController.js';
 
 const router = Router();
@@ -36,6 +38,8 @@ router.get(
   asyncHandler(lookupPublicEnquiry)
 );
 router.get('/doc/:id', validateRequest({ params: idParamSchema }), asyncHandler(getPublishedOrderDetail));
+router.get('/verify/:id', validateRequest({ params: idParamSchema }), asyncHandler(verifyPublicOrderHandler));
+router.get('/verify/:id/qr', validateRequest({ params: idParamSchema }), asyncHandler(getPublicVerificationQrHandler));
 router.get(
   '/:id/file',
   validateRequest({ params: idParamSchema, query: fileDispositionQuerySchema }),

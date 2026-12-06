@@ -2,11 +2,12 @@ import { Worker } from 'bullmq';
 import { connectDb, closeDb } from './config/db.js';
 import { env } from './config/env.js';
 import { closeRedisConnections, createRedisConnection } from './config/redis.js';
-import { QUEUE_NAMES } from './queues/constants.js';
+import { QUEUE_NAMES, SCHEDULED_PUBLISHING_QUEUE } from './queues/constants.js';
 import {
   handleDocumentProcessingJob,
   handleEmbeddingJob,
   handleNotificationsJob,
+  handleScheduledPublishingJob,
   handleTranslationQueueJob,
   markJobFinalFailure,
   recordJobFailureAttempt,
@@ -16,6 +17,7 @@ import {
   enqueueEmbeddingQueueJob,
   enqueueNotificationsQueueJob,
   enqueueTranslationQueueJob,
+  recoverDueScheduledPublications,
 } from './queues/queueManager.js';
 
 async function startWorkers() {
@@ -93,7 +95,26 @@ async function startWorkers() {
     }
   );
 
-  const workers = [docWorker, translationWorker, embeddingWorker, notificationsWorker];
+  const scheduledWorker = new Worker(
+    SCHEDULED_PUBLISHING_QUEUE,
+    async (bullJob) => {
+      await handleScheduledPublishingJob(bullJob.data, {
+        onPostPublish: async (orderId, processingVersion) => {
+          await enqueueEmbeddingQueueJob({ orderId, processingVersion, forceReindex: true });
+        },
+      });
+    },
+    {
+      connection: createRedisConnection('worker:scheduled-publishing')!,
+      concurrency: env.workerConcurrency.scheduledPublishing,
+    }
+  );
+
+  await recoverDueScheduledPublications().catch((err) => {
+    console.warn('[Worker] Scheduled publish recovery warning:', err?.message || err);
+  });
+
+  const workers = [docWorker, translationWorker, embeddingWorker, notificationsWorker, scheduledWorker];
 
   for (const w of workers) {
     w.on('failed', async (bullJob, err) => {

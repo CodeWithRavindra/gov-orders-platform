@@ -3,6 +3,8 @@ import { CATEGORIES, LANGS, STATES, escapeRegex } from '../config/constants.js';
 import { env } from '../config/env.js';
 import { appendAuditLog, getCollections, getSystemConfig } from '../models/collections.js';
 import { sanitizeFilename, streamOriginalFromGridFS } from '../services/gridfsService.js';
+import { buildPublicVerificationUrl, generateVerificationQrSvg, getPublicVerificationInfo } from '../services/qrService.js';
+import { listOrderVersions } from '../services/versioningService.js';
 
 function buildPublicVersions(o) {
   return {
@@ -37,6 +39,12 @@ function serializePublicOrder(o) {
           extractionMethod: o.file.extractionMethod || null,
         }
       : null,
+    currentVersionNumber: Number(o.currentVersionNumber || 1),
+    currentVersionId: o.currentVersionId || `${o.id}-v1`,
+    lifecycleState: o.lifecycleState || (o.status === 'published' ? 'PUBLISHED' : String(o.status || '').toUpperCase()),
+    publishedSha256: o.publishedSha256 || o.file?.sha256 || null,
+    lastAmendmentSummary: o.lastAmendmentSummary || null,
+    verificationUrl: buildPublicVerificationUrl(o.id, o.currentVersionNumber || 1),
     versions: buildPublicVersions(o),
   };
 }
@@ -299,11 +307,19 @@ export async function getPublishedOrderDetail(req, res) {
     .sort()
     .pop() || order.publishedAt;
 
+  const immutableVersions = await listOrderVersions(order.id);
+  const effectiveSha =
+    order.publishedSha256 || immutableVersions[0]?.sha256 || order.file?.sha256 || null;
+
   res.json({
     ...serializePublicOrder(order),
     verification: {
       verified: order.status === 'published' && order.processingStatus !== 'failed',
       status: order.status,
+      lifecycleState: order.lifecycleState || 'PUBLISHED',
+      currentVersionNumber: Number(order.currentVersionNumber || immutableVersions[0]?.versionNumber || 1),
+      currentVersionId: order.currentVersionId || immutableVersions[0]?.versionId || `${order.id}-v1`,
+      verificationUrl: buildPublicVerificationUrl(order.id, order.currentVersionNumber || immutableVersions[0]?.versionNumber || 1),
       publishedAt: order.publishedAt,
       lastUpdatedAt,
       allTranslationsReviewed:
@@ -313,8 +329,17 @@ export async function getPublishedOrderDetail(req, res) {
       approvedLanguages,
       sourceLanguage: order.sourceLanguage || 'en',
       hasOriginalDocument: Boolean(order.file?.gridfsId || order.file?.storedName),
-      fileChecksum: order.file?.sha256 || null,
+      fileChecksum: effectiveSha,
     },
+    immutableVersions: immutableVersions.map((v) => ({
+      versionNumber: v.versionNumber,
+      versionId: v.versionId,
+      publishedAt: v.publishedAt,
+      publishedBy: v.publishedBy,
+      changeSummary: v.changeSummary,
+      sha256: v.sha256,
+      validityStatus: v.validityStatus,
+    })),
     versionHistory: Array.isArray(order.versionHistory) ? order.versionHistory : [],
     relatedOrders: relatedDocs.map(serializePublicOrder),
   });
@@ -433,4 +458,20 @@ export async function getPublishedOrderFile(req, res) {
   if (!found && !res.headersSent) {
     return res.status(404).json({ error: 'Document file unavailable in GridFS storage.' });
   }
+}
+
+export async function verifyPublicOrderHandler(req, res) {
+  const versionParam = req.query?.v ? Number(req.query.v) : undefined;
+  const info = await getPublicVerificationInfo(req.params.id, versionParam);
+  const statusCode = info.validityStatus === 'NOT_FOUND' ? 404 : 200;
+  return res.status(statusCode).json(info);
+}
+
+export async function getPublicVerificationQrHandler(req, res) {
+  const versionParam = req.query?.v ? Number(req.query.v) : undefined;
+  const url = buildPublicVerificationUrl(req.params.id, versionParam);
+  const svg = await generateVerificationQrSvg(url);
+  res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
+  res.setHeader('Cache-Control', 'public, max-age=300');
+  return res.status(200).send(svg);
 }

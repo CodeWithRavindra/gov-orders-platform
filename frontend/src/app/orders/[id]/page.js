@@ -593,6 +593,29 @@ export default function PublicOrderDetailPage() {
                     <code style={{ fontSize: '0.73rem' }}>{doc.verification.fileChecksum.slice(0, 20)}…</code>
                   </div>
                 )}
+                {doc.verification?.currentVersionId && (
+                  <div>
+                    <strong>Version:</strong>{' '}
+                    <span className="num">
+                      v{doc.verification.currentVersionNumber || 1} ({doc.verification.lifecycleState || 'PUBLISHED'})
+                    </span>
+                  </div>
+                )}
+                <div className="no-print" style={{ marginTop: '0.45rem', paddingTop: '0.55rem', borderTop: '1px solid var(--line)', display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+                  <img
+                    src={`/api/public/verify/${encodeURIComponent(doc.id)}/qr`}
+                    alt={`QR verification code for ${doc.number}`}
+                    width={72}
+                    height={72}
+                    style={{ background: '#FFFFFF', padding: 4, borderRadius: 6, border: '1px solid var(--line)' }}
+                  />
+                  <div style={{ flex: 1 }}>
+                    <div style={{ fontWeight: 700, fontSize: '0.79rem', color: 'var(--navy)' }}>QR Authenticity Seal</div>
+                    <Link href={`/verify/${doc.id}`} style={{ fontSize: '0.77rem', textDecoration: 'underline', color: 'var(--brand-solid)' }}>
+                      Open Public Verification Page
+                    </Link>
+                  </div>
+                </div>
               </div>
             </div>
 

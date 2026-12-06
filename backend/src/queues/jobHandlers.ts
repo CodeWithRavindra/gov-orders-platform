@@ -9,8 +9,9 @@ import { getTranslationProvider } from '../services/translationProvidersService.
 import { analyzeTranslationQuality, splitParagraphs } from '../services/translationQualityService.js';
 import { emitJobProgress } from '../services/eventService.js';
 import { indexOrderChunks } from '../services/ragService.js';
+import { publishOrderLifecycle } from '../services/lifecycleService.js';
 import { ROLES } from '../services/rbacService.js';
-import { QUEUE_NAMES } from './constants.js';
+import { QUEUE_NAMES, SCHEDULED_PUBLISHING_QUEUE } from './constants.js';
 
 function publishProgressEvent(payload: Record<string, unknown>) {
   emitJobProgress(payload);
@@ -709,8 +710,75 @@ export async function handleNotificationsJob(data: {
   return { ok: true, recipientCount: recipients.length };
 }
 
+export async function handleScheduledPublishingJob(
+  data: {
+    jobId: string;
+    orderId: string;
+    actor: { id: string; name: string; email: string; role: string; extraPermissions?: string[] };
+    changeSummary?: string;
+    scheduledFor?: string;
+  },
+  callbacks?: {
+    onPostPublish?: (orderId: string, processingVersion: number) => Promise<void>;
+  }
+) {
+  const { jobs } = await getCollections();
+  const job = await jobs.findOne({ id: data.jobId });
+  if (!job || job.status === 'cancelled' || job.status === 'completed') {
+    return { skipped: true, reason: job?.status || 'missing' };
+  }
+
+  await updateJobState(data.jobId, {
+    status: 'running',
+    stage: 'publishing',
+    progress: { percent: 50, stepLabel: 'Executing scheduled order publication' },
+  });
+
+  try {
+    const out = await publishOrderLifecycle({
+      orderId: data.orderId,
+      actor: data.actor,
+      fromScheduledJobId: data.jobId,
+      changeSummary: data.changeSummary || 'Published via scheduled queue job',
+      onPostPublish: callbacks?.onPostPublish,
+    });
+
+    const now = new Date().toISOString();
+    await updateJobState(data.jobId, {
+      status: 'completed',
+      stage: 'published',
+      progress: {
+        percent: 100,
+        stepLabel: `Published ${out.version.versionId} live`,
+      },
+      completedAt: now,
+    });
+
+    publishProgressEvent({
+      type: 'scheduled_published',
+      orderId: data.orderId,
+      versionId: out.version.versionId,
+      versionNumber: out.version.versionNumber,
+    });
+
+    return { ok: true, versionId: out.version.versionId, versionNumber: out.version.versionNumber };
+  } catch (err: unknown) {
+    const e = err as { errorCode?: string; message?: string };
+    if (e?.errorCode === 'SCHEDULE_STALE_OR_CANCELLED' || e?.errorCode === 'DUPLICATE_PUBLISH') {
+      await updateJobState(data.jobId, {
+        status: 'cancelled',
+        stage: 'cancelled',
+        progress: { percent: 0, stepLabel: e.message || 'Skipped stale scheduled publication' },
+        completedAt: new Date().toISOString(),
+      });
+      return { skipped: true, reason: e.errorCode };
+    }
+    throw err;
+  }
+}
+
 export function makeJobId(prefix = 'job') {
   return `${prefix}-${crypto.randomUUID().slice(0, 8)}`;
 }
 
-export { QUEUE_NAMES };
+export { QUEUE_NAMES, SCHEDULED_PUBLISHING_QUEUE };

@@ -77,5 +77,6 @@ export const env = {
     translation: Math.max(1, Number(process.env.WORKER_TRANSLATION_CONCURRENCY) || 3),
     embedding: Math.max(1, Number(process.env.WORKER_EMBEDDING_CONCURRENCY) || 2),
     notifications: Math.max(1, Number(process.env.WORKER_NOTIFY_CONCURRENCY) || 4),
+    scheduledPublishing: Math.max(1, Number(process.env.WORKER_SCHEDULE_CONCURRENCY) || 2),
   },
 };

@@ -120,3 +120,15 @@ Bharat Orders includes a grounded Retrieval-Augmented Generation (RAG) assistant
 - `GET /api/v1/ai/history` — User-scoped Q&A and summary history (`aiInteractions`).
 - `POST /api/v1/ai/feedback` — Record helpfulness ratings/comments on owned AI interactions.
 - `GET /api/v1/ai/diagnostics` & `POST /api/v1/ai/reindex` — Super Admin retrieval diagnostics, Atlas Vector Index status, and manual corpus reindexing.
+
+## Phase 4: Document Versioning, Publishing State Machine & QR Verification
+
+### Immutable Versions & Concurrency Control
+- **Immutable Version Snapshots** (`documentVersions`): Publishing or amending creates an immutable snapshot (`versionId: <orderId>-v<num>`, `versionNumber`, original file metadata, effective & canonical content SHA-256 checksums, approved translations, change summary, approval details, and publication timestamp). Existing published versions are never overwritten.
+- **Lifecycle State Machine** (`lifecycleService.ts`): Enforces server-side transitions across `DRAFT -> PROCESSING -> TRANSLATION_PENDING -> UNDER_REVIEW -> APPROVED -> SCHEDULED -> PUBLISHED` and exceptional states (`REJECTED`, `FAILED`, `AMENDED`, `SUPERSEDED`, `WITHDRAWN`, `ARCHIVED`) with role checks and separation-of-duties enforcement (`evaluatePublishPermission`).
+- **Optimistic Concurrency & Idempotency**: Every order tracks `recordVersion` (via `expectedVersion` or `If-Match`) and `idempotencyKeys` (`Idempotency-Key` header/field), rejecting stale edits (`409 CONCURRENT_MODIFICATION`), conflicting idempotency keys, and duplicate publish requests (`409 DUPLICATE_PUBLISH`).
+
+### Scheduled Publishing, QR Verification & Migration
+- **Scheduled Publishing** (`scheduled-publishing` BullMQ delayed queue): Supports `POST /api/v1/orders/:id/schedule` and `DELETE /api/v1/orders/:id/schedule`, rescheduling, duplicate execution guards, and automatic startup recovery (`recoverDueScheduledPublications`) across API/worker restarts.
+- **Public QR Verification** (`/verify/[id]`, `GET /api/public/verify/:id`, `GET /api/public/verify/:id/qr`): Displays official order number, department, publication date, active version, SHA-256 checksum, validity status (`VALID`, `AMENDED`, `SUPERSEDED`, `WITHDRAWN`), amendment/supersession links, and printable SVG QR codes encoding only the stable verification URL.
+- **Existing Records Migration**: Run `npm --prefix backend run build; npm --prefix backend run migrate:v4` to backfill `recordVersion`, `lifecycleState`, and initial `documentVersions` for legacy published records without touching historical `auditLogs`.

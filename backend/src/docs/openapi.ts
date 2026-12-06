@@ -333,6 +333,53 @@ export function buildOpenApiSpec(serverUrl = '/api/v1') {
           responses: { 200: { description: 'Enquiry status' }, 404: { description: 'Not found' } },
         },
       },
+      '/public/verify/{id}': {
+        get: {
+          tags: ['Public'],
+          summary: 'Verify official published order authenticity, checksum, version & validity status (QR verification target)',
+          parameters: [
+            { name: 'id', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'v', in: 'query', schema: { type: 'integer' } },
+          ],
+          responses: { 200: { description: 'Verification payload' }, 404: { description: 'Order not found' } },
+        },
+      },
+      '/public/verify/{id}/qr': {
+        get: {
+          tags: ['Public'],
+          summary: 'Render verification QR code as crisp image/svg+xml encoding the public /verify URL',
+          parameters: [
+            { name: 'id', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'v', in: 'query', schema: { type: 'integer' } },
+          ],
+          responses: { 200: { description: 'SVG QR code' } },
+        },
+      },
+      '/orders/{id}/versions': {
+        get: {
+          tags: ['Orders'],
+          summary: 'List immutable published versions for an authorized order',
+          security: [{ SessionCookie: [] }],
+          parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: { 200: { description: 'Immutable versions list' } },
+        },
+      },
+      '/orders/{id}/schedule': {
+        post: {
+          tags: ['Orders'],
+          summary: 'Schedule or reschedule delayed publication via BullMQ',
+          security: [{ SessionCookie: [] }],
+          parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: { 202: { description: 'Publication scheduled' }, 409: { description: 'Conflict / concurrency error' } },
+        },
+        delete: {
+          tags: ['Orders'],
+          summary: 'Cancel an active scheduled publication',
+          security: [{ SessionCookie: [] }],
+          parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: { 200: { description: 'Schedule cancelled' } },
+        },
+      },
       '/citizen/preferences': {
         get: {
           tags: ['Citizen'],
