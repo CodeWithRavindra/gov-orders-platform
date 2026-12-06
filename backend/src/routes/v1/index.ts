@@ -10,7 +10,10 @@ import { translationJobsRouter, translationMemoryRouter } from '../translationRo
 import publicRoutes from '../publicRoutes.js';
 import citizenRoutes from '../citizenRoutes.js';
 import adminRoutes from '../adminRoutes.js';
+import jobRoutes from '../jobRoutes.js';
 import streamRoutes from '../streamRoutes.js';
+import { asyncHandler, requireAuth } from '../../middleware/authMiddleware.js';
+import { listStaffNotificationsHandler } from '../../controllers/jobController.js';
 
 const router = Router();
 const openApiSpec = buildOpenApiSpec('/api/v1');
@@ -54,6 +57,8 @@ router.use('/orders', orderRoutes);
 router.use('/documents', documentRoutes);
 router.use('/translations/jobs', translationJobsRouter);
 router.use('/translation-memory', translationMemoryRouter);
+router.use('/jobs', jobRoutes);
+router.get('/notifications', asyncHandler(requireAuth), asyncHandler(listStaffNotificationsHandler));
 router.use('/public', publicRoutes);
 router.use('/citizen', citizenRoutes);
 router.use('/admin', adminRoutes);

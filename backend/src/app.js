@@ -6,6 +6,9 @@ import { connectDb } from './config/db.js';
 import { errorHandler, notFoundHandler } from './middleware/errorMiddleware.js';
 import { requestContextMiddleware } from './middleware/requestContext.js';
 import { buildErrorBody } from './utils/apiResponse.js';
+import { initQueueEventBridge } from './queues/queueManager.js';
+import { asyncHandler, requireAuth } from './middleware/authMiddleware.js';
+import { listStaffNotificationsHandler } from './controllers/jobController.js';
 import v1Router from './routes/v1/index.js';
 import authRoutes from './routes/authRoutes.js';
 import orderRoutes from './routes/orderRoutes.js';
@@ -14,9 +17,11 @@ import { translationJobsRouter, translationMemoryRouter } from './routes/transla
 import publicRoutes from './routes/publicRoutes.js';
 import citizenRoutes from './routes/citizenRoutes.js';
 import adminRoutes from './routes/adminRoutes.js';
+import jobRoutes from './routes/jobRoutes.js';
 import streamRoutes from './routes/streamRoutes.js';
 
 const app = express();
+initQueueEventBridge();
 
 app.set('trust proxy', 1);
 app.use(requestContextMiddleware);
@@ -106,6 +111,8 @@ app.use('/api/orders', orderRoutes);
 app.use('/api/documents', documentRoutes);
 app.use('/api/translations/jobs', translationJobsRouter);
 app.use('/api/translation-memory', translationMemoryRouter);
+app.use('/api/jobs', jobRoutes);
+app.get('/api/notifications', asyncHandler(requireAuth), asyncHandler(listStaffNotificationsHandler));
 app.use('/api/public', publicRoutes);
 app.use('/api/citizen', citizenRoutes);
 app.use('/api/admin', adminRoutes);

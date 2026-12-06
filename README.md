@@ -66,20 +66,33 @@ gov-orders-platform/
 - `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `ADMIN_GOOGLE_EMAILS` (Google OAuth 2.0 + Admin OAuth allowlist)
 - `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` (optional; falls back to MyMemory REST API)
 - `PORTAL_CONTACT_EMAIL`, `PORTAL_CONTACT_PHONE`, `PORTAL_CONTACT_OFFICE` (optional verified contact details for `/contact`)
+- `REDIS_URL`, `REDIS_TLS`, `QUEUE_MODE` (`bullmq` when `REDIS_URL` is configured, else `inline` fallback)
+- `WORKER_DOC_CONCURRENCY`, `WORKER_TRANSLATION_CONCURRENCY`, `WORKER_EMBEDDING_CONCURRENCY`, `WORKER_NOTIFY_CONCURRENCY` (optional worker concurrency tuning)
 
 ### Frontend (`frontend/.env.local` or Frontend Vercel Project)
 - `BACKEND_URL` (`http://127.0.0.1:5000` locally or your deployed Vercel backend URL)
 
-## Local Setup
+## Local Setup (API, Workers & Redis)
 
 1. Configure `backend/.env` and `frontend/.env.local` from `.env.example`.
 2. Install dependencies:
    ```bash
    npm run install:all
    ```
-3. Run both servers:
+3. *(Optional for BullMQ Background Queues)* Start local Redis via Docker Compose and set `REDIS_URL=redis://127.0.0.1:6379` in `backend/.env`:
    ```bash
-   npm run dev:backend
-   npm run dev:frontend
+   docker compose up -d redis
    ```
-4. Open `http://localhost:3000`.
+4. Run the API server, frontend, and independent BullMQ worker process in separate terminals:
+   ```bash
+   npm run dev:backend                  # Express API server (tsx watch)
+   npm --prefix backend run dev:worker  # Independent BullMQ worker process (when REDIS_URL is set)
+   npm run dev:frontend                 # Next.js frontend
+   ```
+   Or build and run production compiled Node processes:
+   ```bash
+   npm --prefix backend run build
+   npm --prefix backend start           # node dist/server.js
+   npm --prefix backend run worker      # node dist/worker.js
+   ```
+   Open `http://localhost:3000` (API Swagger docs: `http://localhost:3000/api/v1/docs`).

@@ -1,4 +1,13 @@
 import { EventEmitter } from 'events';
 
-export const bus = (globalThis.__bus ??= new EventEmitter());
+const g = globalThis;
+export const bus = (g.__bus ??= new EventEmitter());
 bus.setMaxListeners(0);
+
+export function emitOrderPublished(payload) {
+  bus.emit('pub', payload);
+}
+
+export function emitJobProgress(payload) {
+  bus.emit('job', payload);
+}

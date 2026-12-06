@@ -3,6 +3,11 @@ import { normalizeRole } from '@/lib/rbac';
 export function StatusBadge({ status, label }) {
   const map = {
     published: { cls: 'published', text: 'Published', dot: true },
+    processing: { cls: 'review', text: 'Processing', dot: true },
+    queued: { cls: 'pending', text: 'Queued', dot: true },
+    running: { cls: 'review', text: 'Running', dot: true },
+    cancelled: { cls: 'neutral', text: 'Cancelled', dot: true },
+    partial_failed: { cls: 'warning', text: 'Partial Failed', dot: true },
     draft: { cls: 'neutral', text: 'Draft', dot: true },
     archived: { cls: 'neutral', text: 'Archived', dot: true },
     review: { cls: 'review', text: 'In Review', dot: true },

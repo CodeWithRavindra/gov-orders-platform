@@ -98,10 +98,22 @@ export function ReviewOrderClient({ orderId, initialUser }) {
 
   const latestJob = jobs[0];
   useEffect(() => {
-    if (!latestJob || !['queued', 'running'].includes(latestJob.status)) return;
-    const timer = setInterval(load, 1500);
-    return () => clearInterval(timer);
-  }, [latestJob, load]);
+    const es = new EventSource('/api/stream');
+    es.addEventListener('job', (ev) => {
+      try {
+        const d = JSON.parse(ev.data);
+        if (d.orderId === orderId) load();
+      } catch {}
+    });
+    const timer =
+      latestJob && ['queued', 'running'].includes(latestJob.status)
+        ? setInterval(load, 1500)
+        : null;
+    return () => {
+      if (timer) clearInterval(timer);
+      es.close();
+    };
+  }, [latestJob, orderId, load]);
 
   useEffect(() => {
     const t = o?.translations?.[lang];

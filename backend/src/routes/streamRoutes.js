@@ -9,17 +9,23 @@ router.get('/', (req, res) => {
   res.setHeader('Connection', 'keep-alive');
   res.flushHeaders?.();
 
-  const send = (data) => {
+  const sendPub = (data) => {
     res.write(`data: ${JSON.stringify(data)}\n\n`);
   };
 
-  bus.on('pub', send);
+  const sendJob = (data) => {
+    res.write(`event: job\ndata: ${JSON.stringify(data)}\n\n`);
+  };
+
+  bus.on('pub', sendPub);
+  bus.on('job', sendJob);
   const ping = setInterval(() => {
     res.write(': ping\n\n');
   }, 25000);
 
   const cleanup = () => {
-    bus.off('pub', send);
+    bus.off('pub', sendPub);
+    bus.off('job', sendJob);
     clearInterval(ping);
   };
 

@@ -185,6 +185,14 @@ async function ensureIndexesAndSeed(database) {
     database.collection('translationMemory').createIndex({ normalizedSource: 1, sourceLanguage: 1, targetLanguage: 1 }),
     database.collection('translationJobs').createIndex({ id: 1 }, { unique: true }),
     database.collection('translationJobs').createIndex({ orderId: 1, createdAt: -1 }),
+    database.collection('jobs').createIndex({ id: 1 }, { unique: true }),
+    database.collection('jobs').createIndex({ orderId: 1, createdAt: -1 }),
+    database.collection('jobs').createIndex({ queue: 1, status: 1, createdAt: -1 }),
+    database.collection('jobs').createIndex({ idempotencyKey: 1 }, { sparse: true }),
+    database.collection('documentChunks').createIndex({ id: 1 }, { unique: true }),
+    database.collection('documentChunks').createIndex({ orderId: 1, processingVersion: 1 }),
+    database.collection('notifications').createIndex({ id: 1 }, { unique: true }),
+    database.collection('notifications').createIndex({ recipientId: 1, createdAt: -1 }),
     database.collection('auditLogs').createIndex({ at: -1 }),
     database.collection('feedback').createIndex({ id: 1 }, { unique: true }),
     database.collection('feedback').createIndex({ orderId: 1, createdAt: -1 }),
@@ -261,4 +269,14 @@ export async function getDb() {
 export async function getGridFSBucket() {
   const { bucket } = await connectDb();
   return bucket;
+}
+
+export async function closeDb() {
+  if (g.__mongoState?.client) {
+    try {
+      await g.__mongoState.client.close();
+    } catch {}
+    g.__mongoState = null;
+    g.__mongoConnectPromise = null;
+  }
 }

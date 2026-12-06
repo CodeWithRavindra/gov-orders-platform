@@ -23,4 +23,18 @@ export const env = {
   contactEmail: (process.env.PORTAL_CONTACT_EMAIL || '').trim(),
   contactPhone: (process.env.PORTAL_CONTACT_PHONE || '').trim(),
   contactOffice: (process.env.PORTAL_CONTACT_OFFICE || '').trim(),
+  redisUrl: (process.env.REDIS_URL || '').trim(),
+  redisTls: process.env.REDIS_TLS === 'true' || (process.env.REDIS_URL || '').trim().startsWith('rediss://'),
+  queueMode:
+    process.env.QUEUE_MODE === 'bullmq' || process.env.QUEUE_MODE === 'inline'
+      ? process.env.QUEUE_MODE
+      : (process.env.REDIS_URL || '').trim()
+        ? 'bullmq'
+        : 'inline',
+  workerConcurrency: {
+    documentProcessing: Math.max(1, Number(process.env.WORKER_DOC_CONCURRENCY) || 2),
+    translation: Math.max(1, Number(process.env.WORKER_TRANSLATION_CONCURRENCY) || 3),
+    embedding: Math.max(1, Number(process.env.WORKER_EMBEDDING_CONCURRENCY) || 2),
+    notifications: Math.max(1, Number(process.env.WORKER_NOTIFY_CONCURRENCY) || 4),
+  },
 };

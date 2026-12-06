@@ -62,6 +62,7 @@ export function NewOrderClient({ initialUser }) {
   const [lg, setLg] = useState([]);
   const [autoTranslate, setAutoTranslate] = useState(true);
   const [queue, setQueue] = useState([]);
+  const [jobProgressById, setJobProgressById] = useState({});
   const [busy, setBusy] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const [m, setM] = useState('');
@@ -260,6 +261,58 @@ export function NewOrderClient({ initialUser }) {
       updateQueueItem(item.id, { phase: 'uploading', progress: 5, error: '' });
       xhr.send(fd);
     });
+
+  useEffect(() => {
+    const trackable = queue
+      .map((item) => item.resultOrder?.jobId || item.resultOrder?.lastProcessingJobId || item.resultOrder?.lastJobId)
+      .filter(Boolean);
+    if (!trackable.length) return;
+
+    const refreshAll = async () => {
+      for (const jid of trackable) {
+        try {
+          const r = await fetch(`/api/jobs/${encodeURIComponent(jid)}/progress`);
+          if (r.ok) {
+            const p = await r.json();
+            setJobProgressById((prev) => ({ ...prev, [jid]: p }));
+          }
+        } catch {}
+      }
+    };
+
+    refreshAll();
+    const hasActive = trackable.some((jid) => {
+      const p = jobProgressById[jid];
+      if (!p) return true;
+      if (['queued', 'running'].includes(p.status)) return true;
+      if (p.linkedTranslationJob && ['queued', 'running'].includes(p.linkedTranslationJob.status)) return true;
+      return false;
+    });
+    if (!hasActive) return;
+
+    const timer = setInterval(refreshAll, 1500);
+    const es = new EventSource('/api/stream');
+    es.addEventListener('job', () => refreshAll());
+    return () => {
+      clearInterval(timer);
+      es.close();
+    };
+  }, [queue, jobProgressById]);
+
+  const retryTrackedJob = async (jobId) => {
+    const r = await fetch(`/api/jobs/${encodeURIComponent(jobId)}/retry`, { method: 'POST' });
+    if (r.ok) {
+      const d = await r.json();
+      toast({ type: 'info', title: 'Job retried', message: `Queued ${d.job?.id}` });
+    }
+  };
+
+  const cancelTrackedJob = async (jobId) => {
+    const r = await fetch(`/api/jobs/${encodeURIComponent(jobId)}/cancel`, { method: 'POST' });
+    if (r.ok) {
+      toast({ type: 'warning', title: 'Job cancelled', message: `Cancelled job ${jobId}` });
+    }
+  };
 
   const submitFiles = async (ev) => {
     ev.preventDefault();
@@ -544,23 +597,61 @@ export function NewOrderClient({ initialUser }) {
                           </div>
                         )}
 
-                        {item.resultOrder && (
-                          <div className="row" style={{ justifyContent: 'space-between', marginTop: '0.65rem', paddingTop: '0.55rem', borderTop: '1px solid var(--line)' }}>
-                            <div className="mut" style={{ fontSize: '0.78rem' }}>
-                              Method: <strong>{item.resultOrder.file?.extractionMethod}</strong> ·{' '}
-                              {item.resultOrder.file?.wordCount || 0} words
-                              {item.resultOrder.file?.ocrConfidence != null && ` · ${item.resultOrder.file.ocrConfidence}% OCR conf.`}
+                        {item.resultOrder && (() => {
+                          const trackedId = item.resultOrder.jobId || item.resultOrder.lastProcessingJobId || item.resultOrder.lastJobId;
+                          const prog = trackedId ? jobProgressById[trackedId] : null;
+                          const trJob = prog?.linkedTranslationJob;
+                          const ocrUsed = Boolean(prog?.progress?.ocrUsed || item.resultOrder.file?.isScanned);
+                          const isFailed = prog?.status === 'failed' || prog?.orderStatus === 'extraction_failed' || trJob?.status === 'failed';
+                          const isReviewPending = prog?.orderStatus === 'review' && (!trJob || trJob.status === 'completed' || trJob.status === 'partial_failed');
+                          const activeRetryId = trJob?.status === 'failed' || trJob?.status === 'partial_failed' ? trJob.id : prog?.status === 'failed' ? prog.jobId : null;
+                          const activeCancelId = trJob?.status === 'queued' ? trJob.id : prog?.status === 'queued' ? prog.jobId : null;
+
+                          return (
+                            <div style={{ marginTop: '0.65rem', paddingTop: '0.55rem', borderTop: '1px solid var(--line)' }}>
+                              <div className="chips" style={{ marginBottom: '0.5rem' }}>
+                                <span className="badge published">1. Upload Completed</span>
+                                <span className={`badge ${prog?.stage === 'extracting_text' ? 'review' : prog?.processingStatus === 'failed' ? 'failed' : 'published'}`}>
+                                  2. Text Extraction
+                                </span>
+                                {ocrUsed && <span className="badge info">3. OCR Active/Done</span>}
+                                {autoTranslate && (
+                                  <span className={`badge ${trJob?.status === 'completed' ? 'published' : trJob?.status === 'failed' ? 'failed' : 'pending'}`}>
+                                    {ocrUsed ? '4.' : '3.'} Translation ({trJob?.progress?.percent ?? (prog?.stage === 'translating' ? 10 : 100)}%)
+                                  </span>
+                                )}
+                                <span className={`badge ${isFailed ? 'failed' : isReviewPending ? 'review' : 'neutral'}`}>
+                                  {isFailed ? 'Failed' : isReviewPending ? 'Reviewer Pending' : prog?.status === 'completed' ? 'Completed' : 'In Pipeline'}
+                                </span>
+                              </div>
+                              <div className="row" style={{ justifyContent: 'space-between' }}>
+                                <div className="mut" style={{ fontSize: '0.78rem' }}>
+                                  Method: <strong>{item.resultOrder.file?.extractionMethod}</strong> ·{' '}
+                                  {item.resultOrder.file?.wordCount || 0} words
+                                  {item.resultOrder.file?.ocrConfidence != null && ` · ${item.resultOrder.file.ocrConfidence}% OCR conf.`}
+                                </div>
+                                <div className="row" style={{ gap: '0.45rem' }}>
+                                  {activeCancelId && (
+                                    <button type="button" className="btn sm" onClick={() => cancelTrackedJob(activeCancelId)}>
+                                      Cancel Job
+                                    </button>
+                                  )}
+                                  {activeRetryId && (
+                                    <button type="button" className="btn danger sm" onClick={() => retryTrackedJob(activeRetryId)}>
+                                      Retry Job
+                                    </button>
+                                  )}
+                                  <Link href={`/dashboard/documents/${item.resultOrder.id}`} className="btn sm">
+                                    Preview & Correct Text <ExternalLinkIcon size={12} />
+                                  </Link>
+                                  <Link href={`/dashboard/${item.resultOrder.id}`} className="btn pri sm">
+                                    Review Studio
+                                  </Link>
+                                </div>
+                              </div>
                             </div>
-                            <div className="row" style={{ gap: '0.45rem' }}>
-                              <Link href={`/dashboard/documents/${item.resultOrder.id}`} className="btn sm">
-                                Preview & Correct Text <ExternalLinkIcon size={12} />
-                              </Link>
-                              <Link href={`/dashboard/${item.resultOrder.id}`} className="btn pri sm">
-                                Review Studio
-                              </Link>
-                            </div>
-                          </div>
-                        )}
+                          );
+                        })()}
                       </div>
                     ))}
                   </div>

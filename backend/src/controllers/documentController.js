@@ -1,7 +1,14 @@
 import crypto from 'crypto';
 import { LANGS } from '../config/constants.js';
+import { env } from '../config/env.js';
 import { appendAuditLog, getCollections } from '../models/collections.js';
 import { fileMetadataSchema } from '../schemas/commonSchemas.js';
+import {
+  enqueueDocumentProcessingJob,
+  enqueueEmbeddingQueueJob,
+} from '../queues/queueManager.js';
+import { QUEUE_NAMES } from '../queues/constants.js';
+import { makeJobId } from '../queues/jobHandlers.js';
 import { PERMISSIONS, ROLES, canAccessOrder, hasPermission } from '../services/rbacService.js';
 import {
   findDuplicateBySha256,
@@ -82,6 +89,10 @@ export async function uploadDocument(req, res) {
   const languages = parseArrayField(body.languages);
   const autoTranslate = String(body.autoTranslate ?? 'true') !== 'false';
   const asyncTranslation = String(body.asyncTranslation ?? 'auto');
+  const asyncProcessing = String(
+    body.asyncProcessing ?? (env.queueMode === 'bullmq' ? 'true' : 'false')
+  );
+  const shouldQueueProcessing = asyncProcessing === 'true';
 
   const department =
     req.user.role === ROLES.GOVERNMENT_OFFICIAL && req.user.dept
@@ -129,17 +140,115 @@ export async function uploadDocument(req, res) {
     uploadedById: req.user.id,
   });
 
+  const now = new Date().toISOString();
+
+  // Asynchronous BullMQ / worker pipeline path (returns jobId immediately)
+  if (shouldQueueProcessing) {
+    const translations = {};
+    for (const l of languages) {
+      translations[l] = {
+        sourceTitle: title,
+        sourceText: '',
+        sourceLanguage: requestedSource === 'auto' ? 'en' : requestedSource,
+        title: '',
+        text: '',
+        status: 'pending',
+        provider: autoTranslate ? 'Queued' : 'Pending',
+        engine: autoTranslate ? 'Queued' : 'Pending',
+        model: 'bullmq-worker',
+        paragraphs: [],
+        error: null,
+        createdAt: now,
+        updatedAt: now,
+      };
+    }
+
+    const order = {
+      id: crypto.randomUUID().slice(0, 8),
+      number,
+      title,
+      description,
+      department,
+      category,
+      issueDate,
+      effectiveDate,
+      requestedSourceLanguage: requestedSource,
+      sourceLanguage: requestedSource === 'auto' ? 'en' : requestedSource,
+      detectedSourceLanguage: null,
+      content: '',
+      states,
+      languages,
+      status: 'processing',
+      processingStatus: 'queued',
+      processingVersion: 1,
+      processingError: null,
+      file: {
+        originalName: validation.safeName,
+        storedName: stored.storedName,
+        gridfsId: stored.gridfsId,
+        bucket: stored.bucket,
+        mimeType: validation.mimeType,
+        ext: validation.ext,
+        size: validation.size,
+        sha256: validation.sha256,
+        uploadedAt: now,
+        extractionMethod: 'queued',
+        isScanned: false,
+        pageCount: 0,
+        wordCount: 0,
+        ocrConfidence: null,
+      },
+      translations,
+      versionHistory: [
+        {
+          action: 'Uploaded to GridFS & Queued for Processing',
+          actorName: req.user.name,
+          actorRole: req.user.role,
+          at: now,
+        },
+      ],
+      createdBy: req.user.name,
+      createdById: req.user.id,
+      assignedReviewerId: null,
+      assignedReviewerName: null,
+      publicationRequested: false,
+      lastJobId: null,
+      lastProcessingJobId: null,
+      createdAt: now,
+      updatedAt: now,
+      publishedAt: null,
+    };
+
+    const { orders } = await getCollections();
+    await orders.insertOne(order);
+    await appendAuditLog(
+      req.user,
+      'DOCUMENT_UPLOADED_QUEUED',
+      order.number,
+      `${validation.safeName} (GridFS:${stored.gridfsId}, queue:${env.queueMode})`
+    );
+
+    const procJob = await enqueueDocumentProcessingJob({
+      orderId: order.id,
+      orderNumber: order.number,
+      processingVersion: 1,
+      autoTranslate,
+      actor: req.user,
+    });
+    order.lastProcessingJobId = procJob.id;
+    return res.status(202).json({ ...order, jobId: procJob.id, job: procJob, processingJob: procJob });
+  }
+
+  // Synchronous extraction path (default when Redis/BullMQ is not active)
   const proc = await processDocumentBuffer(file.buffer, validation.ext);
   const detected = detectSourceLanguage(`${title}\n\n${proc.text || ''}`);
   const sourceLanguage = requestedSource === 'auto' ? detected.code : requestedSource;
 
-  // Run translation in background job by default so large/slow API calls never time out the upload socket
   const shouldRunBackground =
     proc.ok &&
     autoTranslate &&
     asyncTranslation !== 'false';
 
-  const now = new Date().toISOString();
   const translations = {};
   if (proc.ok && autoTranslate && !shouldRunBackground) {
     await Promise.all(
@@ -167,6 +276,7 @@ export async function uploadDocument(req, res) {
     }
   }
 
+  const syncProcJobId = makeJobId('proc');
   const order = {
     id: crypto.randomUUID().slice(0, 8),
     number,
@@ -176,6 +286,7 @@ export async function uploadDocument(req, res) {
     category,
     issueDate,
     effectiveDate,
+    requestedSourceLanguage: requestedSource,
     sourceLanguage,
     detectedSourceLanguage: detected,
     content: proc.ok ? proc.text : proc.text || '',
@@ -183,6 +294,7 @@ export async function uploadDocument(req, res) {
     languages,
     status: proc.ok ? (autoTranslate ? 'review' : 'extracted') : 'extraction_failed',
     processingStatus: proc.ok ? 'processed' : 'failed',
+    processingVersion: 1,
     processingError: proc.ok ? null : proc.error || 'Document text extraction failed.',
     file: {
       originalName: validation.safeName,
@@ -207,18 +319,51 @@ export async function uploadDocument(req, res) {
     assignedReviewerName: null,
     publicationRequested: false,
     lastJobId: null,
+    lastProcessingJobId: syncProcJobId,
     createdAt: now,
+    updatedAt: now,
     publishedAt: null,
   };
 
-  const { orders } = await getCollections();
+  const { orders, jobs } = await getCollections();
   await orders.insertOne(order);
+  await jobs.insertOne({
+    id: syncProcJobId,
+    queue: QUEUE_NAMES.DOCUMENT_PROCESSING,
+    bullJobId: null,
+    idempotencyKey: `${QUEUE_NAMES.DOCUMENT_PROCESSING}:${order.id}:v1`,
+    orderId: order.id,
+    orderNumber: order.number,
+    processingVersion: 1,
+    status: proc.ok ? 'completed' : 'failed',
+    stage: proc.ok ? (autoTranslate ? 'translating' : 'completed') : 'failed',
+    progress: {
+      percent: 100,
+      stepLabel: proc.ok ? 'Text extraction completed' : proc.error || 'Extraction failed',
+      ocrUsed: Boolean(proc.isScanned),
+    },
+    attemptsMade: 1,
+    maxAttempts: 3,
+    payload: { force: false, autoTranslate },
+    error: proc.ok ? null : proc.error || 'Extraction failed',
+    failureHistory: [],
+    createdBy: req.user.name,
+    createdById: req.user.id,
+    createdAt: now,
+    updatedAt: now,
+    completedAt: now,
+  });
+
   await appendAuditLog(
     req.user,
     proc.ok ? 'DOCUMENT_UPLOADED' : 'DOCUMENT_PROCESSING_FAILED',
     order.number,
     `${validation.safeName} (GridFS:${stored.gridfsId}, ${proc.method}, src:${sourceLanguage})`
   );
+
+  if (proc.ok) {
+    enqueueEmbeddingQueueJob({ orderId: order.id, processingVersion: 1 }).catch(() => {});
+  }
 
   if (shouldRunBackground) {
     const job = await enqueueTranslationJob({
@@ -227,10 +372,10 @@ export async function uploadDocument(req, res) {
       actor: req.user,
     });
     order.lastJobId = job.id;
-    return res.status(201).json({ ...order, job });
+    return res.status(201).json({ ...order, jobId: syncProcJobId, job });
   }
 
-  return res.status(201).json(order);
+  return res.status(201).json({ ...order, jobId: syncProcJobId });
 }
 
 export async function getProtectedDocumentFile(req, res) {
