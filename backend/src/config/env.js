@@ -80,3 +80,7 @@ export const env = {
     scheduledPublishing: Math.max(1, Number(process.env.WORKER_SCHEDULE_CONCURRENCY) || 2),
   },
 };
+
+if (env.isProduction && env.authSecret === 'dev-secret-change-me') {
+  console.warn('[SECURITY WARNING] AUTH_SECRET is set to the development default in production mode. Set a strong random AUTH_SECRET.');
+}

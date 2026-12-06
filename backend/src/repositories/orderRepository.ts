@@ -12,9 +12,10 @@ export function buildOrderScopeFilter(user: AuthUser | null | undefined): Filter
     return {};
   }
   if (role === ROLES.GOVERNMENT_OFFICIAL) {
-    const clauses: Record<string, unknown>[] = [{ createdById: user.id }];
-    if (user.dept) clauses.push({ department: user.dept });
-    return { $or: clauses };
+    if (user.dept) {
+      return { department: user.dept };
+    }
+    return { createdById: user.id };
   }
   if (role === ROLES.TRANSLATION_REVIEWER) {
     return { assignedReviewerId: user.id };

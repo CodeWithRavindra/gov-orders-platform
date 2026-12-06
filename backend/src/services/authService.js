@@ -78,7 +78,6 @@ export async function createSession(user) {
       tv: user.tokenVersion || 1,
       iat: now,
       exp,
-      ...(user.role === ROLES.CITIZEN ? { c: { name: user.name, email: user.email } } : {}),
     })
   ).toString('base64url');
 

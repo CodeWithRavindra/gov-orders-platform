@@ -1,5 +1,5 @@
 import { getUserFromToken } from '../services/authService.js';
-import { hasPermission } from '../services/rbacService.js';
+import { hasAnyPermission, hasPermission } from '../services/rbacService.js';
 import { buildErrorBody } from '../utils/apiResponse.js';
 
 export function asyncHandler(fn) {
@@ -59,6 +59,27 @@ export function requirePermission(permission, message = 'Forbidden: Insufficient
         .json(buildErrorBody(req.requestId || 'unknown', 'UNAUTHORIZED', 'Authentication required. Please sign in again.'));
     }
     if (!hasPermission(user, permission)) {
+      await drainMultipartIfNeeded(req);
+      return res
+        .status(403)
+        .json(buildErrorBody(req.requestId || 'unknown', 'FORBIDDEN', message));
+    }
+    req.user = user;
+    next();
+  };
+}
+
+export function requireAnyPermission(permissions = [], message = 'Forbidden: Insufficient permissions.') {
+  return async (req, res, next) => {
+    const token = req.cookies?.session;
+    const user = token ? await getUserFromToken(token) : null;
+    if (!user) {
+      await drainMultipartIfNeeded(req);
+      return res
+        .status(401)
+        .json(buildErrorBody(req.requestId || 'unknown', 'UNAUTHORIZED', 'Authentication required. Please sign in again.'));
+    }
+    if (!hasAnyPermission(user, permissions)) {
       await drainMultipartIfNeeded(req);
       return res
         .status(403)

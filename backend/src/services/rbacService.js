@@ -13,6 +13,7 @@ export const PERMISSIONS = {
   ORDERS_READ_DEPT: 'orders:read_dept',
   ORDERS_READ_ASSIGNED: 'orders:read_assigned',
   ORDERS_CREATE: 'orders:create',
+  DOCUMENTS_UPLOAD: 'documents:upload',
   ORDERS_METADATA_UPDATE: 'orders:metadata_update',
   ORDERS_TRANSLATE: 'orders:translate',
   ORDERS_REQUEST_PUBLICATION: 'orders:request_publication',
@@ -21,9 +22,22 @@ export const PERMISSIONS = {
   TRANSLATIONS_REJECT: 'translations:reject',
   ORDERS_PUBLISH: 'orders:publish',
   ORDERS_UNPUBLISH: 'orders:unpublish',
+  ORDERS_AMEND: 'orders:amend',
+  ORDERS_SUPERSEDE: 'orders:supersede',
+  ORDERS_WITHDRAW: 'orders:withdraw',
   REVIEWER_ASSIGN: 'orders:assign_reviewer',
+  JOBS_READ: 'jobs:read',
+  JOBS_MANAGE: 'jobs:manage',
+  GLOSSARY_READ: 'glossary:read',
+  TRANSLATION_MEMORY_READ: 'tm:read',
+  ANALYTICS_READ: 'analytics:read',
+  SETTINGS_READ: 'settings:read',
   USERS_MANAGE: 'users:manage',
   SETTINGS_MANAGE: 'settings:manage',
+  AUDIT_READ: 'audit:read',
+  AI_ASK: 'ai:ask',
+  AI_DIAGNOSTICS: 'ai:diagnostics',
+  CITIZEN_PREFS: 'citizen:prefs',
 };
 
 export const ROLE_PERMISSIONS = {
@@ -31,6 +45,7 @@ export const ROLE_PERMISSIONS = {
     PERMISSIONS.PUBLIC_READ,
     PERMISSIONS.ORDERS_READ_ALL,
     PERMISSIONS.ORDERS_CREATE,
+    PERMISSIONS.DOCUMENTS_UPLOAD,
     PERMISSIONS.ORDERS_METADATA_UPDATE,
     PERMISSIONS.ORDERS_TRANSLATE,
     PERMISSIONS.ORDERS_REQUEST_PUBLICATION,
@@ -39,17 +54,39 @@ export const ROLE_PERMISSIONS = {
     PERMISSIONS.TRANSLATIONS_REJECT,
     PERMISSIONS.ORDERS_PUBLISH,
     PERMISSIONS.ORDERS_UNPUBLISH,
+    PERMISSIONS.ORDERS_AMEND,
+    PERMISSIONS.ORDERS_SUPERSEDE,
+    PERMISSIONS.ORDERS_WITHDRAW,
     PERMISSIONS.REVIEWER_ASSIGN,
+    PERMISSIONS.JOBS_READ,
+    PERMISSIONS.JOBS_MANAGE,
+    PERMISSIONS.GLOSSARY_READ,
+    PERMISSIONS.TRANSLATION_MEMORY_READ,
+    PERMISSIONS.ANALYTICS_READ,
+    PERMISSIONS.SETTINGS_READ,
     PERMISSIONS.USERS_MANAGE,
     PERMISSIONS.SETTINGS_MANAGE,
+    PERMISSIONS.AUDIT_READ,
+    PERMISSIONS.AI_ASK,
+    PERMISSIONS.AI_DIAGNOSTICS,
+    PERMISSIONS.CITIZEN_PREFS,
   ],
   [ROLES.GOVERNMENT_OFFICIAL]: [
     PERMISSIONS.PUBLIC_READ,
     PERMISSIONS.ORDERS_READ_DEPT,
     PERMISSIONS.ORDERS_CREATE,
+    PERMISSIONS.DOCUMENTS_UPLOAD,
     PERMISSIONS.ORDERS_METADATA_UPDATE,
     PERMISSIONS.ORDERS_TRANSLATE,
     PERMISSIONS.ORDERS_REQUEST_PUBLICATION,
+    PERMISSIONS.JOBS_READ,
+    PERMISSIONS.JOBS_MANAGE,
+    PERMISSIONS.GLOSSARY_READ,
+    PERMISSIONS.TRANSLATION_MEMORY_READ,
+    PERMISSIONS.ANALYTICS_READ,
+    PERMISSIONS.SETTINGS_READ,
+    PERMISSIONS.AI_ASK,
+    PERMISSIONS.CITIZEN_PREFS,
   ],
   [ROLES.TRANSLATION_REVIEWER]: [
     PERMISSIONS.PUBLIC_READ,
@@ -58,8 +95,19 @@ export const ROLE_PERMISSIONS = {
     PERMISSIONS.TRANSLATIONS_EDIT,
     PERMISSIONS.TRANSLATIONS_APPROVE,
     PERMISSIONS.TRANSLATIONS_REJECT,
+    PERMISSIONS.JOBS_READ,
+    PERMISSIONS.GLOSSARY_READ,
+    PERMISSIONS.TRANSLATION_MEMORY_READ,
+    PERMISSIONS.ANALYTICS_READ,
+    PERMISSIONS.SETTINGS_READ,
+    PERMISSIONS.AI_ASK,
+    PERMISSIONS.CITIZEN_PREFS,
   ],
-  [ROLES.CITIZEN]: [PERMISSIONS.PUBLIC_READ],
+  [ROLES.CITIZEN]: [
+    PERMISSIONS.PUBLIC_READ,
+    PERMISSIONS.AI_ASK,
+    PERMISSIONS.CITIZEN_PREFS,
+  ],
 };
 
 const LEGACY_ROLE_MAP = {
@@ -72,6 +120,10 @@ const LEGACY_ROLE_MAP = {
   citizen: ROLES.CITIZEN,
 };
 
+// Only safe delegable publishing permission can ever be stored in extraPermissions;
+// privilege-escalation permissions like users:manage or settings:manage cannot be granted ad-hoc.
+const ALLOWED_EXTRA_PERMISSIONS = new Set([PERMISSIONS.ORDERS_PUBLISH]);
+
 export function normalizeRole(role) {
   if (!role) return ROLES.CITIZEN;
   const key = String(role).trim().toLowerCase();
@@ -82,7 +134,9 @@ export function getUserPermissions(user) {
   if (!user || user.active === false) return [];
   const role = normalizeRole(user.role);
   const base = ROLE_PERMISSIONS[role] || [];
-  const extra = Array.isArray(user.extraPermissions) ? user.extraPermissions : [];
+  const extra = Array.isArray(user.extraPermissions)
+    ? user.extraPermissions.filter((p) => ALLOWED_EXTRA_PERMISSIONS.has(p))
+    : [];
   return Array.from(new Set([...base, ...extra]));
 }
 
@@ -96,8 +150,11 @@ export function hasAnyPermission(user, permissions = []) {
 }
 
 /**
- * Prevents IDOR by verifying whether the authenticated user has access
- * to a specific order document based on role, department ownership, or reviewer assignment.
+ * Prevents IDOR & horizontal privilege escalation across departments / assignments:
+ * - SUPER_ADMIN: full access
+ * - GOVERNMENT_OFFICIAL: strictly scoped to own department (if assigned) OR orders created by user when no dept exists
+ * - TRANSLATION_REVIEWER: strictly scoped to orders where `assignedReviewerId === user.id`
+ * - CITIZEN: no internal staff access (published orders only via public endpoints)
  */
 export function canAccessOrder(user, order) {
   if (!user || !order || user.active === false) return false;
@@ -108,11 +165,10 @@ export function canAccessOrder(user, order) {
   }
 
   if (role === ROLES.GOVERNMENT_OFFICIAL) {
-    return (
-      order.createdById === user.id ||
-      (Boolean(user.dept) && order.department === user.dept) ||
-      order.createdBy === user.name
-    );
+    if (user.dept) {
+      return order.department === user.dept;
+    }
+    return order.createdById === user.id;
   }
 
   if (role === ROLES.TRANSLATION_REVIEWER) {

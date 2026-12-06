@@ -15,7 +15,7 @@ import {
   updateSettingsBodySchema,
   updateUserBodySchema,
 } from '../schemas/adminSchemas.js';
-import { PERMISSIONS, ROLES } from '../services/rbacService.js';
+import { PERMISSIONS } from '../services/rbacService.js';
 import {
   createAnnouncement,
   createGlossaryTerm,
@@ -36,6 +36,7 @@ import {
   updateGlossaryTerm,
   updateSettings,
   updateUser,
+  verifyAuditLogsHandler,
 } from '../controllers/adminController.js';
 
 const router = Router();
@@ -60,11 +61,8 @@ router.patch(
 
 router.get(
   '/analytics',
-  asyncHandler(requireAuth),
-  asyncHandler(async (req, res) => {
-    if (req.user.role === ROLES.CITIZEN) return res.status(403).json({ error: 'Forbidden' });
-    return getAnalytics(req, res);
-  })
+  asyncHandler(requirePermission(PERMISSIONS.ANALYTICS_READ, 'Forbidden: Staff analytics permission required.')),
+  asyncHandler(getAnalytics)
 );
 
 router.get(
@@ -117,20 +115,20 @@ router.delete(
 
 router.get(
   '/audit-logs',
-  asyncHandler(requirePermission(PERMISSIONS.USERS_MANAGE, 'Forbidden: SUPER_ADMIN access required.')),
+  asyncHandler(requirePermission(PERMISSIONS.AUDIT_READ, 'Forbidden: SUPER_ADMIN audit permission required.')),
   validateRequest({ query: auditLogsQuerySchema }),
   asyncHandler(queryAuditLogs)
+);
+router.get(
+  '/audit-logs/verify',
+  asyncHandler(requirePermission(PERMISSIONS.AUDIT_READ, 'Forbidden: SUPER_ADMIN audit permission required.')),
+  asyncHandler(verifyAuditLogsHandler)
 );
 
 router.get(
   '/glossary',
-  asyncHandler(requireAuth),
-  asyncHandler(async (req, res) => {
-    if (req.user.role === ROLES.CITIZEN) {
-      return res.status(403).json({ error: 'Forbidden' });
-    }
-    return listGlossary(req, res);
-  })
+  asyncHandler(requirePermission(PERMISSIONS.GLOSSARY_READ, 'Forbidden: Staff glossary read permission required.')),
+  asyncHandler(listGlossary)
 );
 router.post(
   '/glossary',
@@ -151,7 +149,11 @@ router.delete(
   asyncHandler(deleteGlossaryTerm)
 );
 
-router.get('/settings', asyncHandler(requireAuth), asyncHandler(getSettings));
+router.get(
+  '/settings',
+  asyncHandler(requirePermission(PERMISSIONS.SETTINGS_READ, 'Forbidden: Portal settings read permission required.')),
+  asyncHandler(getSettings)
+);
 router.patch(
   '/settings',
   asyncHandler(requirePermission(PERMISSIONS.SETTINGS_MANAGE, 'Forbidden: SUPER_ADMIN access required.')),

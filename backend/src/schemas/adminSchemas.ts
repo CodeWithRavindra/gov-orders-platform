@@ -1,23 +1,27 @@
 import { z } from 'zod';
 import { languageCodeSchema, safeIdString } from './commonSchemas.js';
 
-export const createUserBodySchema = z.object({
-  name: z.string().trim().min(1, 'Name, valid email, and password (min 6 characters) are required.').max(120),
-  email: z.string().trim().email('Name, valid email, and password (min 6 characters) are required.').max(160),
-  password: z.string().min(6, 'Name, valid email, and password (min 6 characters) are required.').max(256),
-  role: z.string().trim().min(1, 'Invalid role specified.').max(40),
-  dept: z.string().trim().max(180).optional(),
-  extraPermissions: z.array(z.string().max(64)).max(10).optional(),
-});
+export const createUserBodySchema = z
+  .object({
+    name: z.string().trim().min(1, 'Name, valid email, and password (min 6 characters) are required.').max(120),
+    email: z.string().trim().email('Name, valid email, and password (min 6 characters) are required.').max(160),
+    password: z.string().min(6, 'Name, valid email, and password (min 6 characters) are required.').max(256),
+    role: z.string().trim().min(1, 'Invalid role specified.').max(40),
+    dept: z.string().trim().max(180).optional(),
+    extraPermissions: z.array(z.string().max(64)).max(10).optional(),
+  })
+  .strict();
 
-export const updateUserBodySchema = z.object({
-  userId: safeIdString,
-  active: z.boolean().optional(),
-  role: z.string().trim().max(40).optional(),
-  dept: z.string().trim().max(180).optional(),
-  extraPermissions: z.array(z.string().max(64)).max(10).optional(),
-  password: z.string().min(6, 'Password must be at least 6 characters.').max(256).optional(),
-});
+export const updateUserBodySchema = z
+  .object({
+    userId: safeIdString,
+    active: z.boolean().optional(),
+    role: z.string().trim().max(40).optional(),
+    dept: z.string().trim().max(180).optional(),
+    extraPermissions: z.array(z.string().max(64)).max(10).optional(),
+    password: z.string().min(6, 'Password must be at least 6 characters.').max(256).optional(),
+  })
+  .strict();
 
 export const createGlossaryBodySchema = z.object({
   sourceTerm: z.string().trim().min(1, 'Source term is required.').max(200),
@@ -37,14 +41,16 @@ export const glossaryDeleteQuerySchema = z.object({
   id: safeIdString,
 });
 
-export const updateSettingsBodySchema = z.object({
-  departments: z.array(z.string().trim().min(1).max(180)).optional(),
-  enabledStates: z.array(z.string().trim().min(2).max(10)).optional(),
-  enabledLanguages: z.array(languageCodeSchema).optional(),
-  categories: z.array(z.string().trim().min(1).max(80)).optional(),
-  sessionTimeoutHours: z.coerce.number().int().min(1).max(72).optional(),
-  requireSeparatePublisher: z.boolean().optional(),
-});
+export const updateSettingsBodySchema = z
+  .object({
+    departments: z.array(z.string().trim().min(1).max(180)).optional(),
+    enabledStates: z.array(z.string().trim().min(2).max(10)).optional(),
+    enabledLanguages: z.array(languageCodeSchema).optional(),
+    categories: z.array(z.string().trim().min(1).max(80)).optional(),
+    sessionTimeoutHours: z.coerce.number().int().min(1).max(72).optional(),
+    requireSeparatePublisher: z.boolean().optional(),
+  })
+  .strict();
 
 export const updateFeedbackBodySchema = z.object({
   status: z.enum(['open', 'in_review', 'resolved', 'dismissed']),

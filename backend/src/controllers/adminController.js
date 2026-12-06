@@ -1,8 +1,8 @@
 import crypto from 'crypto';
 import { escapeRegex } from '../config/constants.js';
-import { appendAuditLog, getCollections, getSystemConfig } from '../models/collections.js';
+import { appendAuditLog, getCollections, getSystemConfig, verifyAuditLogIntegrity } from '../models/collections.js';
 import { hashPassword, revokeUserSessions, sanitizeUser } from '../services/authService.js';
-import { PERMISSIONS, ROLES, VALID_ROLES, normalizeRole } from '../services/rbacService.js';
+import { PERMISSIONS, ROLES, VALID_ROLES, canAccessOrder, hasPermission, normalizeRole } from '../services/rbacService.js';
 
 export async function listUsersAndLogs(_req, res) {
   const { users, auditLogs } = await getCollections();
@@ -243,17 +243,23 @@ export async function updateSettings(req, res) {
   res.json({ config: next });
 }
 
-export async function getAnalytics(_req, res) {
+export async function getAnalytics(req, res) {
   const { orders, users, translationJobs, feedback, enquiries, auditLogs } = await getCollections();
-  const [orderDocs, userDocs, jobsDocs, openFeedbackCount, openEnquiriesCount, recentActivity] =
+  const isSuperAdmin = req.user?.role === ROLES.SUPER_ADMIN || hasPermission(req.user, PERMISSIONS.AUDIT_READ);
+
+  const [allOrderDocs, userDocs, jobsDocs, openFeedbackCount, openEnquiriesCount, recentActivity] =
     await Promise.all([
       orders.find().toArray(),
-      users.find({ role: ROLES.TRANSLATION_REVIEWER }).toArray(),
-      translationJobs.find({ status: { $in: ['failed', 'partial_failed'] } }).sort({ createdAt: -1 }).limit(10).toArray(),
-      feedback.countDocuments({ status: { $in: ['open', 'in_review'] } }),
-      enquiries.countDocuments({ status: { $in: ['received', 'in_progress'] } }),
-      auditLogs.find().sort({ at: -1 }).limit(15).toArray(),
+      isSuperAdmin ? users.find({ role: ROLES.TRANSLATION_REVIEWER }).toArray() : Promise.resolve([]),
+      translationJobs.find({ status: { $in: ['failed', 'partial_failed'] } }).sort({ createdAt: -1 }).limit(20).toArray(),
+      isSuperAdmin ? feedback.countDocuments({ status: { $in: ['open', 'in_review'] } }) : Promise.resolve(0),
+      isSuperAdmin ? enquiries.countDocuments({ status: { $in: ['received', 'in_progress'] } }) : Promise.resolve(0),
+      isSuperAdmin ? auditLogs.find().sort({ at: -1 }).limit(15).toArray() : Promise.resolve([]),
     ]);
+
+  const orderDocs = allOrderDocs.filter((o) => canAccessOrder(req.user, o));
+  const accessibleIds = new Set(orderDocs.map((o) => o.id));
+  const scopedFailedJobs = jobsDocs.filter((j) => accessibleIds.has(j.orderId)).slice(0, 10);
 
   const byStatus = { draft: 0, extracted: 0, extraction_failed: 0, review: 0, published: 0, archived: 0 };
   const byDepartment = {};
@@ -308,8 +314,8 @@ export async function getAnalytics(_req, res) {
     translationStats: { ...translationStats, completionPercent },
     pendingApprovals: translationStats.pending,
     pendingPublicationRequests,
-    failedJobsCount: jobsDocs.length + (byStatus.extraction_failed || 0),
-    failedJobs: jobsDocs,
+    failedJobsCount: scopedFailedJobs.length + (byStatus.extraction_failed || 0),
+    failedJobs: scopedFailedJobs,
     openFeedbackCount,
     openEnquiriesCount,
     reviewerWorkload,
@@ -496,4 +502,9 @@ export async function queryAuditLogs(req, res) {
   }
 
   res.json({ logs });
+}
+
+export async function verifyAuditLogsHandler(_req, res) {
+  const report = await verifyAuditLogIntegrity(500);
+  return res.json(report);
 }

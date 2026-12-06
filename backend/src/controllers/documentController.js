@@ -38,7 +38,7 @@ function parseArrayField(val) {
 }
 
 export async function checkDuplicate(req, res) {
-  if (!hasPermission(req.user, PERMISSIONS.ORDERS_CREATE)) {
+  if (!hasPermission(req.user, PERMISSIONS.DOCUMENTS_UPLOAD)) {
     return res.status(403).json({ error: 'Forbidden' });
   }
 
@@ -46,13 +46,18 @@ export async function checkDuplicate(req, res) {
   if (!sha256) return res.json({ duplicate: null });
 
   const match = await findDuplicateBySha256(sha256);
-  res.json({
-    duplicate: match ? { id: match.id, number: match.number, title: match.title, sha256 } : null,
+  if (!match) return res.json({ duplicate: null });
+
+  const canViewMeta = canAccessOrder(req.user, match) || match.status === 'published';
+  return res.json({
+    duplicate: canViewMeta
+      ? { id: match.id, number: match.number, title: match.title, sha256, restricted: false }
+      : { id: null, number: null, title: 'Existing document in another department', sha256, restricted: true },
   });
 }
 
 export async function uploadDocument(req, res) {
-  if (!hasPermission(req.user, PERMISSIONS.ORDERS_CREATE)) {
+  if (!hasPermission(req.user, PERMISSIONS.DOCUMENTS_UPLOAD)) {
     return res.status(403).json({
       error: 'Forbidden: Only Government Officials and Super Administrators can upload documents.',
     });
@@ -120,14 +125,25 @@ export async function uploadDocument(req, res) {
 
   const duplicate = await findDuplicateBySha256(validation.sha256);
   if (duplicate) {
+    const canViewDup = canAccessOrder(req.user, duplicate) || duplicate.status === 'published';
     return res.status(409).json({
-      error: `Duplicate document detected (SHA-256 matches existing order ${duplicate.number}).`,
-      duplicateOf: {
-        id: duplicate.id,
-        number: duplicate.number,
-        title: duplicate.title,
-        sha256: validation.sha256,
-      },
+      error: canViewDup
+        ? `Duplicate document detected (SHA-256 matches existing order ${duplicate.number}).`
+        : 'Duplicate document detected (SHA-256 matches an existing restricted repository record).',
+      duplicateOf: canViewDup
+        ? {
+            id: duplicate.id,
+            number: duplicate.number,
+            title: duplicate.title,
+            sha256: validation.sha256,
+          }
+        : {
+            id: null,
+            number: null,
+            title: 'Restricted',
+            sha256: validation.sha256,
+            restricted: true,
+          },
     });
   }
 

@@ -132,3 +132,16 @@ Bharat Orders includes a grounded Retrieval-Augmented Generation (RAG) assistant
 - **Scheduled Publishing** (`scheduled-publishing` BullMQ delayed queue): Supports `POST /api/v1/orders/:id/schedule` and `DELETE /api/v1/orders/:id/schedule`, rescheduling, duplicate execution guards, and automatic startup recovery (`recoverDueScheduledPublications`) across API/worker restarts.
 - **Public QR Verification** (`/verify/[id]`, `GET /api/public/verify/:id`, `GET /api/public/verify/:id/qr`): Displays official order number, department, publication date, active version, SHA-256 checksum, validity status (`VALID`, `AMENDED`, `SUPERSEDED`, `WITHDRAWN`), amendment/supersession links, and printable SVG QR codes encoding only the stable verification URL.
 - **Existing Records Migration**: Run `npm --prefix backend run build; npm --prefix backend run migrate:v4` to backfill `recordVersion`, `lifecycleState`, and initial `documentVersions` for legacy published records without touching historical `auditLogs`.
+
+## Phase 5: Security Hardening & Authorization Checklist
+
+| Control | Implementation |
+| :--- | :--- |
+| **Centralized RBAC** | All 4 roles map to explicit `PERMISSIONS` in `backend/src/services/rbacService.js`; privilege-escalation permissions cannot be assigned via `extraPermissions`. |
+| **Department & Reviewer Scoping** | `GOVERNMENT_OFFICIAL` is strictly scoped to their own `department` (including masked cross-dept SHA-256 duplicates, Analytics, Jobs, and SSE `job` streams); `TRANSLATION_REVIEWER` is restricted to `assignedReviewerId === user.id`. |
+| **Route Protection** | Every sensitive route (`/orders`, `/documents`, `/jobs`, `/translations`, `/ai`, `/admin/*`) enforces `requirePermission` / `requireAnyPermission`. |
+| **Rate Limiting** | Failed login lockout (`5` failures / `15m`) plus sliding-window `createEndpointRateLimiter` on `/api/auth`, `/documents/upload`, `/ai/ask`, `/ai/summarize`, `/jobs/*/retry`, and `/public/enquiries`. |
+| **Session & Cookie Security** | HMAC-SHA256 signed cookies (`HttpOnly`, `SameSite=Lax`, `Secure` on HTTPS/Vercel), zero PII stored inside cookie tokens, DB `sessions` + `revokedSessions` + `tokenVersion` invalidation on logout, deactivation, or role/password change. |
+| **CSRF & CORS Headers** | Origin allowlist + `Referer` validation + `Sec-Fetch-Site: cross-site` rejection on state-changing requests, plus `nosniff`, `SAMEORIGIN`, `HSTS`, `CORP: same-site`, `X-Permitted-Cross-Domain-Policies: none`, and API `Content-Security-Policy`. |
+| **Upload & Download Safety** | Strict PDF start-of-file header check (blocks polyglots), DOCX ZIP traversal/script rejection, null-byte/executable check, path-sanitized filenames, and forced `Content-Disposition: attachment` + `sandbox` CSP for non-PDF downloads. |
+| **Mass Assignment & Audit Integrity** | Strict Zod schemas strip/reject unallowlisted fields (`role`, `status`, `publishedBy`, `tokenVersion`); `appendAuditLog` writes SHA-256 hash-chained records verifiable via `GET /api/v1/admin/audit-logs/verify` while leaving historical logs intact. |

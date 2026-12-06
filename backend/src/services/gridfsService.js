@@ -16,8 +16,13 @@ const MIME_BY_EXT = {
 };
 
 export function sanitizeFilename(name) {
-  const base = path.basename(String(name || 'document')).replace(/[^\w.\- ()]/g, '_');
-  return base || 'document';
+  const base = path
+    .basename(String(name || 'document'))
+    .replace(/\.\.+/g, '.')
+    .replace(/[\r\n"\\/;`]/g, '_')
+    .replace(/[^\w.\- ()]/g, '_');
+  const trimmed = base.replace(/^\.+/, '') || 'document';
+  return trimmed.slice(0, 180);
 }
 
 export function getExtension(filename) {
@@ -61,12 +66,12 @@ export async function validateUploadedFile(buffer, originalName, declaredMime = 
   const mimeLower = String(declaredMime || '').toLowerCase();
 
   if (ext === 'pdf') {
-    const headerSlice = buffer.subarray(0, 1024).toString('latin1');
-    if (!headerSlice.includes('%PDF-')) {
+    const headerSlice = buffer.subarray(0, 64).toString('latin1').replace(/^\uFEFF/, '').trimStart();
+    if (!headerSlice.startsWith('%PDF-')) {
       return {
         ok: false,
         status: 400,
-        error: 'Invalid PDF signature: file content does not match PDF format (%PDF- header missing).',
+        error: 'Invalid PDF signature: file must begin with a %PDF- header (polyglot/spoofed files rejected).',
       };
     }
     if (mimeLower && mimeLower !== 'application/pdf' && mimeLower !== 'application/octet-stream') {
@@ -92,6 +97,22 @@ export async function validateUploadedFile(buffer, originalName, declaredMime = 
     }
     try {
       const zip = await JSZip.loadAsync(buffer);
+      const entryNames = Object.keys(zip.files);
+      const unsafeEntry = entryNames.find(
+        (n) =>
+          n.includes('..') ||
+          n.startsWith('/') ||
+          n.startsWith('\\') ||
+          /\.(exe|bat|cmd|ps1|vbs|js|sh|dll)$/i.test(n) ||
+          /vbaproject\.bin$/i.test(n)
+      );
+      if (unsafeEntry) {
+        return {
+          ok: false,
+          status: 400,
+          error: 'Rejected DOCX archive: unsafe embedded script or path traversal entry detected.',
+        };
+      }
       const hasDocXml = Boolean(zip.file('word/document.xml'));
       const hasContentTypes = Boolean(zip.file('[Content_Types].xml'));
       if (!hasDocXml || !hasContentTypes) {
@@ -116,8 +137,8 @@ export async function validateUploadedFile(buffer, originalName, declaredMime = 
         error: 'Invalid text file: binary null bytes detected.',
       };
     }
-    const head = buffer.subarray(0, 8).toString('latin1');
-    if (head.startsWith('%PDF-') || head.startsWith('PK\x03\x04') || head.startsWith('MZ')) {
+    const head = buffer.subarray(0, 16).toString('latin1');
+    if (head.startsWith('%PDF-') || head.startsWith('PK\x03\x04') || head.startsWith('MZ') || head.startsWith('\x7fELF')) {
       return {
         ok: false,
         status: 400,
@@ -213,11 +234,15 @@ export async function streamOriginalFromGridFS(fileMeta, res, { disposition, saf
   const gridDoc = docs[0];
   if (!gridDoc) return false;
 
+  const cleanName = sanitizeFilename(safeName || fileMeta.originalName);
+  const safeDisp = fileMeta.ext === 'pdf' && disposition === 'inline' ? 'inline' : 'attachment';
+
   res.status(200);
   res.setHeader('Content-Type', fileMeta.mimeType || gridDoc.contentType || 'application/octet-stream');
-  res.setHeader('Content-Disposition', `${disposition}; filename="${safeName}"`);
+  res.setHeader('Content-Disposition', `${safeDisp}; filename="${cleanName}"`);
   res.setHeader('Content-Length', String(gridDoc.length));
   res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
   res.setHeader('Cache-Control', cacheControl);
 
   await new Promise((resolve, reject) => {

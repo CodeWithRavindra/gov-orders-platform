@@ -623,7 +623,9 @@ export async function listAuthorizedJobs(
   } else if (user.role !== ROLES.SUPER_ADMIN) {
     const orderQuery =
       user.role === ROLES.GOVERNMENT_OFFICIAL
-        ? { $or: [{ createdById: user.id }, ...(user.dept ? [{ department: user.dept }] : [])] }
+        ? user.dept
+          ? { department: user.dept }
+          : { createdById: user.id }
         : { assignedReviewerId: user.id };
     const accessibleIds = (
       await orders.find(orderQuery, { projection: { id: 1 } }).toArray()
