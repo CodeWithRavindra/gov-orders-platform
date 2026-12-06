@@ -1,5 +1,15 @@
 import { Router } from 'express';
 import { asyncHandler } from '../middleware/authMiddleware.js';
+import { validateRequest } from '../middleware/validate.js';
+import { idParamSchema } from '../schemas/commonSchemas.js';
+import { fileDispositionQuerySchema } from '../schemas/documentSchemas.js';
+import {
+  enquiryLookupQuerySchema,
+  enquirySubmitBodySchema,
+  publicListQuerySchema,
+  publicSearchQuerySchema,
+  refCodeParamSchema,
+} from '../schemas/publicSchemas.js';
 import {
   getPortalStats,
   getPublicContactInfo,
@@ -14,14 +24,22 @@ import {
 
 const router = Router();
 
-router.get('/', asyncHandler(listPublishedOrders));
+router.get('/', validateRequest({ query: publicListQuerySchema }), asyncHandler(listPublishedOrders));
 router.get('/stats', asyncHandler(getPortalStats));
-router.get('/search', asyncHandler(searchPublishedOrders));
+router.get('/search', validateRequest({ query: publicSearchQuerySchema }), asyncHandler(searchPublishedOrders));
 router.get('/announcements', asyncHandler(listPublicAnnouncements));
 router.get('/contact', asyncHandler(getPublicContactInfo));
-router.post('/enquiries', asyncHandler(submitPublicEnquiry));
-router.get('/enquiries/:refCode', asyncHandler(lookupPublicEnquiry));
-router.get('/doc/:id', asyncHandler(getPublishedOrderDetail));
-router.get('/:id/file', asyncHandler(getPublishedOrderFile));
+router.post('/enquiries', validateRequest({ body: enquirySubmitBodySchema }), asyncHandler(submitPublicEnquiry));
+router.get(
+  '/enquiries/:refCode',
+  validateRequest({ params: refCodeParamSchema, query: enquiryLookupQuerySchema }),
+  asyncHandler(lookupPublicEnquiry)
+);
+router.get('/doc/:id', validateRequest({ params: idParamSchema }), asyncHandler(getPublishedOrderDetail));
+router.get(
+  '/:id/file',
+  validateRequest({ params: idParamSchema, query: fileDispositionQuerySchema }),
+  asyncHandler(getPublishedOrderFile)
+);
 
 export default router;

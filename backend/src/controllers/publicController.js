@@ -42,14 +42,24 @@ function serializePublicOrder(o) {
 }
 
 export async function listPublishedOrders(req, res) {
-  const st = req.query?.state ? String(req.query.state) : '';
-  const q = String(req.query?.q || '').toLowerCase();
+  const qv = req.validated?.query || req.query || {};
+  const st = qv.state ? String(qv.state) : '';
+  const cat = qv.category ? String(qv.category) : '';
+  const dept = qv.department ? String(qv.department) : '';
+  const q = String(qv.q || '').toLowerCase();
+  const sortBy = String(qv.sortBy || 'publishedAt');
+  const sortDir = qv.sortDir === 'asc' ? 1 : -1;
 
   const { orders } = await getCollections();
   const filter = { status: 'published' };
-  if (st) filter.states = st;
+  if (st && st !== 'ALL') filter.states = st;
+  if (cat && cat !== 'All') filter.category = cat;
+  if (dept && dept !== 'All') filter.department = dept;
 
-  const docs = await orders.find(filter).sort({ publishedAt: -1 }).toArray();
+  const sortField = ['publishedAt', 'effectiveDate', 'number', 'title'].includes(sortBy)
+    ? sortBy
+    : 'publishedAt';
+  const docs = await orders.find(filter).sort({ [sortField]: sortDir, publishedAt: -1 }).toArray();
 
   const list = docs
     .map(serializePublicOrder)
@@ -62,7 +72,31 @@ export async function listPublishedOrders(req, res) {
         Object.values(o.versions).some((v) => `${v.title} ${v.text}`.toLowerCase().includes(q))
     );
 
-  res.json(list);
+  const wantsPagination =
+    Boolean(req.isApiV1) ||
+    qv.paginated === '1' ||
+    qv.paginated === 'true' ||
+    Object.prototype.hasOwnProperty.call(req.query || {}, 'page');
+
+  if (wantsPagination) {
+    const page = Math.max(1, Number(qv.page) || 1);
+    const limit = Math.min(100, Math.max(1, Number(qv.limit) || 20));
+    const total = list.length;
+    const totalPages = Math.max(1, Math.ceil(total / limit));
+    const safePage = Math.min(page, totalPages);
+    const start = (safePage - 1) * limit;
+    return res.json({
+      items: list.slice(start, start + limit),
+      total,
+      page: safePage,
+      limit,
+      totalPages,
+      sortBy: sortField,
+      sortDir: sortDir === 1 ? 'asc' : 'desc',
+    });
+  }
+
+  return res.json(list);
 }
 
 export async function getPortalStats(_req, res) {

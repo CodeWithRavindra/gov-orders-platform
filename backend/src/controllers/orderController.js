@@ -17,6 +17,7 @@ import {
   splitParagraphs,
 } from '../services/translationQualityService.js';
 import { enqueueTranslationJob } from '../services/translationJobsService.js';
+import { findAllScopedOrders, findOrdersPaginated } from '../repositories/orderRepository.js';
 import { bus } from '../services/eventService.js';
 
 export async function listOrders(req, res) {
@@ -26,10 +27,36 @@ export async function listOrders(req, res) {
     });
   }
 
-  const { orders } = await getCollections();
-  const docs = await orders.find().sort({ createdAt: -1 }).toArray();
-  const visible = docs.filter((o) => canAccessOrder(req.user, o));
-  res.json(visible);
+  const q = req.validated?.query || req.query || {};
+  const filters = {
+    page: Number(q.page) || 1,
+    limit: Number(q.limit) || 20,
+    status: q.status,
+    category: q.category,
+    state: q.state,
+    department: q.department,
+    assignedReviewerId: q.assignedReviewerId,
+    q: q.q,
+    sortBy: q.sortBy || 'createdAt',
+    sortDir: q.sortDir || 'desc',
+  };
+
+  const wantsPagination =
+    Boolean(req.isApiV1) ||
+    q.paginated === '1' ||
+    q.paginated === 'true' ||
+    Object.prototype.hasOwnProperty.call(req.query || {}, 'page');
+
+  if (wantsPagination) {
+    const result = await findOrdersPaginated(req.user, filters);
+    return res.json({
+      items: result.items,
+      ...result.meta,
+    });
+  }
+
+  const visible = await findAllScopedOrders(req.user, filters);
+  return res.json(visible);
 }
 
 export async function createOrder(req, res) {

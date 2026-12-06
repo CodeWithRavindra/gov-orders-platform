@@ -4,6 +4,9 @@ import cookieParser from 'cookie-parser';
 import { env } from './config/env.js';
 import { connectDb } from './config/db.js';
 import { errorHandler, notFoundHandler } from './middleware/errorMiddleware.js';
+import { requestContextMiddleware } from './middleware/requestContext.js';
+import { buildErrorBody } from './utils/apiResponse.js';
+import v1Router from './routes/v1/index.js';
 import authRoutes from './routes/authRoutes.js';
 import orderRoutes from './routes/orderRoutes.js';
 import documentRoutes from './routes/documentRoutes.js';
@@ -16,6 +19,7 @@ import streamRoutes from './routes/streamRoutes.js';
 const app = express();
 
 app.set('trust proxy', 1);
+app.use(requestContextMiddleware);
 
 // Standard HTTP security headers on all API responses
 app.use((_req, res, next) => {
@@ -58,15 +62,17 @@ app.use((req, res, next) => {
   if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return next();
   const origin = req.headers.origin;
   if (origin && !isAllowedOrigin(origin)) {
-    return res.status(403).json({ error: 'Blocked cross-origin state-changing request.' });
+    return res
+      .status(403)
+      .json(buildErrorBody(req.requestId || 'unknown', 'CSRF_ORIGIN_BLOCKED', 'Blocked cross-origin state-changing request.'));
   }
   return next();
 });
 app.use((req, res, next) => {
-  if (req.path.startsWith('/api/documents')) {
-    console.log(`[Backend] -> ${req.method} ${req.originalUrl} len=${req.headers['content-length'] || 0}`);
+  if (req.path.startsWith('/api/documents') || req.path.startsWith('/api/v1/documents')) {
+    console.log(`[Backend] [${req.requestId}] -> ${req.method} ${req.originalUrl} len=${req.headers['content-length'] || 0}`);
     res.on('finish', () => {
-      console.log(`[Backend] <- ${req.method} ${req.originalUrl} ${res.statusCode}`);
+      console.log(`[Backend] [${req.requestId}] <- ${req.method} ${req.originalUrl} ${res.statusCode}`);
     });
   }
   next();
@@ -74,7 +80,12 @@ app.use((req, res, next) => {
 app.use(express.json({ limit: '5mb' }));
 app.use(express.urlencoded({ extended: true }));
 
-app.get('/api/health', async (_req, res) => {
+// Versioned REST API (v1) + OpenAPI 3.1 Swagger docs
+app.use('/api/v1', v1Router);
+app.get('/api/docs', (_req, res) => res.redirect(302, '/api/v1/docs'));
+
+// Backward-compatible legacy API endpoints preserved under /api/*
+app.get('/api/health', async (req, res) => {
   try {
     await connectDb();
     res.json({ ok: true, database: 'mongodb', storage: 'gridfs', connected: true });
@@ -85,6 +96,7 @@ app.get('/api/health', async (_req, res) => {
       storage: 'gridfs',
       connected: false,
       error: err?.message || 'MongoDB unavailable',
+      requestId: req.requestId,
     });
   }
 });

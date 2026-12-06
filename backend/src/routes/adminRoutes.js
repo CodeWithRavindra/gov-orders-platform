@@ -1,5 +1,20 @@
 import { Router } from 'express';
 import { asyncHandler, requireAuth, requirePermission } from '../middleware/authMiddleware.js';
+import { validateRequest } from '../middleware/validate.js';
+import { idParamSchema } from '../schemas/commonSchemas.js';
+import {
+  auditLogsQuerySchema,
+  createAnnouncementBodySchema,
+  createGlossaryBodySchema,
+  createUserBodySchema,
+  glossaryDeleteQuerySchema,
+  updateAnnouncementBodySchema,
+  updateEnquiryBodySchema,
+  updateFeedbackBodySchema,
+  updateGlossaryBodySchema,
+  updateSettingsBodySchema,
+  updateUserBodySchema,
+} from '../schemas/adminSchemas.js';
 import { PERMISSIONS, ROLES } from '../services/rbacService.js';
 import {
   createAnnouncement,
@@ -33,11 +48,13 @@ router.get(
 router.post(
   '/users',
   asyncHandler(requirePermission(PERMISSIONS.USERS_MANAGE, 'Forbidden: SUPER_ADMIN access required.')),
+  validateRequest({ body: createUserBodySchema }),
   asyncHandler(createUser)
 );
 router.patch(
   '/users',
   asyncHandler(requirePermission(PERMISSIONS.USERS_MANAGE, 'Forbidden: SUPER_ADMIN access required.')),
+  validateRequest({ body: updateUserBodySchema }),
   asyncHandler(updateUser)
 );
 
@@ -58,6 +75,7 @@ router.get(
 router.patch(
   '/feedback/:id',
   asyncHandler(requirePermission(PERMISSIONS.ORDERS_PUBLISH, 'Forbidden: Authorized admin/publisher access required.')),
+  validateRequest({ params: idParamSchema, body: updateFeedbackBodySchema }),
   asyncHandler(updateAdminFeedback)
 );
 
@@ -69,6 +87,7 @@ router.get(
 router.patch(
   '/enquiries/:id',
   asyncHandler(requirePermission(PERMISSIONS.USERS_MANAGE, 'Forbidden: SUPER_ADMIN access required.')),
+  validateRequest({ params: idParamSchema, body: updateEnquiryBodySchema }),
   asyncHandler(updateAdminEnquiry)
 );
 
@@ -80,22 +99,26 @@ router.get(
 router.post(
   '/announcements',
   asyncHandler(requirePermission(PERMISSIONS.SETTINGS_MANAGE, 'Forbidden: SUPER_ADMIN access required.')),
+  validateRequest({ body: createAnnouncementBodySchema }),
   asyncHandler(createAnnouncement)
 );
 router.patch(
   '/announcements/:id',
   asyncHandler(requirePermission(PERMISSIONS.SETTINGS_MANAGE, 'Forbidden: SUPER_ADMIN access required.')),
+  validateRequest({ params: idParamSchema, body: updateAnnouncementBodySchema }),
   asyncHandler(updateAnnouncement)
 );
 router.delete(
   '/announcements/:id',
   asyncHandler(requirePermission(PERMISSIONS.SETTINGS_MANAGE, 'Forbidden: SUPER_ADMIN access required.')),
+  validateRequest({ params: idParamSchema }),
   asyncHandler(deleteAnnouncement)
 );
 
 router.get(
   '/audit-logs',
   asyncHandler(requirePermission(PERMISSIONS.USERS_MANAGE, 'Forbidden: SUPER_ADMIN access required.')),
+  validateRequest({ query: auditLogsQuerySchema }),
   asyncHandler(queryAuditLogs)
 );
 
@@ -112,16 +135,19 @@ router.get(
 router.post(
   '/glossary',
   asyncHandler(requirePermission(PERMISSIONS.SETTINGS_MANAGE, 'Forbidden: SUPER_ADMIN required.')),
+  validateRequest({ body: createGlossaryBodySchema }),
   asyncHandler(createGlossaryTerm)
 );
 router.patch(
   '/glossary',
   asyncHandler(requirePermission(PERMISSIONS.SETTINGS_MANAGE, 'Forbidden: SUPER_ADMIN required.')),
+  validateRequest({ body: updateGlossaryBodySchema }),
   asyncHandler(updateGlossaryTerm)
 );
 router.delete(
   '/glossary',
   asyncHandler(requirePermission(PERMISSIONS.SETTINGS_MANAGE, 'Forbidden: SUPER_ADMIN required.')),
+  validateRequest({ query: glossaryDeleteQuerySchema }),
   asyncHandler(deleteGlossaryTerm)
 );
 
@@ -129,6 +155,7 @@ router.get('/settings', asyncHandler(requireAuth), asyncHandler(getSettings));
 router.patch(
   '/settings',
   asyncHandler(requirePermission(PERMISSIONS.SETTINGS_MANAGE, 'Forbidden: SUPER_ADMIN access required.')),
+  validateRequest({ body: updateSettingsBodySchema }),
   asyncHandler(updateSettings)
 );
 

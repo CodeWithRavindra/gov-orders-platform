@@ -1,5 +1,7 @@
 import crypto from 'crypto';
+import { LANGS } from '../config/constants.js';
 import { appendAuditLog, getCollections } from '../models/collections.js';
+import { fileMetadataSchema } from '../schemas/commonSchemas.js';
 import { PERMISSIONS, ROLES, canAccessOrder, hasPermission } from '../services/rbacService.js';
 import {
   findDuplicateBySha256,
@@ -56,6 +58,17 @@ export async function uploadDocument(req, res) {
     });
   }
 
+  const metaValidation = fileMetadataSchema.safeParse({
+    originalname: file.originalname,
+    mimetype: file.mimetype,
+    size: file.size,
+  });
+  if (!metaValidation.success) {
+    return res.status(400).json({
+      error: metaValidation.error.issues[0]?.message || 'Invalid file metadata.',
+    });
+  }
+
   const body = req.body || {};
   const number = String(body.number || '').trim();
   const title = String(body.title || '').trim() || file.originalname.replace(/\.\w+$/, '');
@@ -78,6 +91,14 @@ export async function uploadDocument(req, res) {
   if (!number || !title || !states.length || !languages.length) {
     return res.status(400).json({
       error: 'Order number, title, at least one target state, and at least one target language are required.',
+    });
+  }
+
+  const validLangSet = new Set(Object.keys(LANGS));
+  const invalidLang = languages.find((l) => !validLangSet.has(String(l)));
+  if (invalidLang) {
+    return res.status(400).json({
+      error: `Invalid target language code "${invalidLang}".`,
     });
   }
 

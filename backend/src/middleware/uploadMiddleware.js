@@ -1,10 +1,13 @@
 import Busboy from 'busboy';
 import { MAX_FILE_SIZE_BYTES } from '../services/gridfsService.js';
+import { buildErrorBody } from '../utils/apiResponse.js';
 
 export function uploadSingleDocument(req, res, next) {
   const contentType = req.headers['content-type'] || '';
   if (!contentType.toLowerCase().includes('multipart/form-data')) {
-    return res.status(400).json({ error: 'Invalid multipart/form-data upload.' });
+    return res
+      .status(400)
+      .json(buildErrorBody(req.requestId || 'unknown', 'INVALID_CONTENT_TYPE', 'Invalid multipart/form-data upload.'));
   }
 
   let finished = false;
@@ -19,11 +22,19 @@ export function uploadSingleDocument(req, res, next) {
     if (err || fileTooLarge) {
       finished = true;
       if (fileTooLarge) {
-        return res.status(413).json({
-          error: `File exceeds maximum allowed size of ${Math.round(MAX_FILE_SIZE_BYTES / (1024 * 1024))} MB.`,
-        });
+        return res
+          .status(413)
+          .json(
+            buildErrorBody(
+              req.requestId || 'unknown',
+              'FILE_TOO_LARGE',
+              `File exceeds maximum allowed size of ${Math.round(MAX_FILE_SIZE_BYTES / (1024 * 1024))} MB.`
+            )
+          );
       }
-      return res.status(400).json({ error: err.message || 'Invalid multipart/form-data upload.' });
+      return res
+        .status(400)
+        .json(buildErrorBody(req.requestId || 'unknown', 'INVALID_UPLOAD', err.message || 'Invalid multipart/form-data upload.'));
     }
     if (bbFinished && pendingFiles === 0) {
       finished = true;
