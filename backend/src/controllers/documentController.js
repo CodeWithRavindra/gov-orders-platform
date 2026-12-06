@@ -272,11 +272,9 @@ export async function uploadDocument(req, res) {
 
   const translations = {};
   if (proc.ok && autoTranslate && !shouldRunBackground) {
-    await Promise.all(
-      languages.map(async (l) => {
-        translations[l] = await translateFields(title, proc.text, l, sourceLanguage);
-      })
-    );
+    for (const l of languages) {
+      translations[l] = await translateFields(title, proc.text, l, sourceLanguage);
+    }
   } else {
     for (const l of languages) {
       translations[l] = {

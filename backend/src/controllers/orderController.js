@@ -138,13 +138,11 @@ export async function createOrder(req, res) {
       };
     }
   } else {
-    await Promise.all(
-      b.languages.map(async (l) => {
-        tr[l] = await translateFields(b.title, b.content, l, sourceLanguage, {
-          preferredProvider: b.provider || null,
-        });
-      })
-    );
+    for (const l of b.languages) {
+      tr[l] = await translateFields(b.title, b.content, l, sourceLanguage, {
+        preferredProvider: b.provider || null,
+      });
+    }
   }
 
   const o = {

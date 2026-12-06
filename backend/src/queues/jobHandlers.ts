@@ -4,7 +4,7 @@ import { getRedisPublisher, JOB_EVENTS_CHANNEL } from '../config/redis.js';
 import { readOriginalFromGridFS } from '../services/gridfsService.js';
 import { processDocumentBuffer } from '../services/docProcessorService.js';
 import { detectSourceLanguage } from '../services/langDetectService.js';
-import { translateFields, translateParagraph } from '../services/translateService.js';
+import { translateFields, translateParagraphSubset } from '../services/translateService.js';
 import { getTranslationProvider } from '../services/translationProvidersService.js';
 import { analyzeTranslationQuality, splitParagraphs } from '../services/translationQualityService.js';
 import { emitJobProgress } from '../services/eventService.js';
@@ -397,24 +397,33 @@ export async function handleTranslationQueueJob(
     let resultTr;
     if (data.onlyFailed && existingTr?.paragraphs?.length) {
       const updatedParas: Record<string, any>[] = [...(existingTr.paragraphs as Record<string, any>[])];
+      const retryIndices: number[] = [];
       for (let i = 0; i < srcParas.length; i++) {
         const prev = updatedParas[i];
-        if (prev && prev.status === 'translated' && !prev.error) {
+        if (prev && (prev.status === 'translated' || prev.status === 'tm_exact') && !prev.error) {
           completedUnits += 1;
-          continue;
+        } else {
+          retryIndices.push(i);
         }
-        const resPara = await translateParagraph({
-          paragraph: srcParas[i],
-          index: i,
+      }
+      if (retryIndices.length) {
+        const retriedMap = await translateParagraphSubset({
+          paragraphs: srcParas,
+          indices: retryIndices,
           sourceCode: sourceLanguage,
           targetCode: lang,
           tmList,
           glossary: glList,
           provider,
         });
-        updatedParas[i] = { ...resPara, index: i };
-        if (resPara.status === 'failed') failedUnits += 1;
-        else completedUnits += 1;
+        for (const i of retryIndices) {
+          const resPara = retriedMap.get(i);
+          if (resPara) {
+            updatedParas[i] = { ...resPara, index: i };
+            if (resPara.status === 'failed') failedUnits += 1;
+            else completedUnits += 1;
+          }
+        }
       }
 
       const translatedBody = updatedParas.map((p) => (p.status === 'translated' ? p.translated : p.source)).join('\n\n');

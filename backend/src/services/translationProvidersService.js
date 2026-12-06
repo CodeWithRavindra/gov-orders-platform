@@ -1,5 +1,10 @@
 import { env } from '../config/env.js';
 import { LANG_NAMES } from '../config/constants.js';
+import {
+  bumpGeminiCooldown,
+  extractRetryDelayMs,
+  scheduleGeminiSlot,
+} from './geminiRateLimiter.js';
 
 export class TranslationProviderError extends Error {
   constructor(message, { provider, code = 'PROVIDER_ERROR', status = 500, retryable = false } = {}) {
@@ -35,7 +40,10 @@ async function fetchWithTimeout(url, options, timeoutMs) {
   }
 }
 
-async function withRetries(fn, { maxRetries = 2, baseDelayMs = 600, provider }) {
+async function withRetries(
+  fn,
+  { maxRetries = 2, baseDelayMs = 600, maxRetryWaitMs = 5000, provider }
+) {
   let lastErr = null;
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     try {
@@ -44,8 +52,12 @@ async function withRetries(fn, { maxRetries = 2, baseDelayMs = 600, provider }) 
       lastErr = err;
       const retryable = err?.retryable !== false;
       if (!retryable || attempt === maxRetries) break;
-      const retryAfterMs = err?.retryAfterSeconds ? err.retryAfterSeconds * 1000 : baseDelayMs * Math.pow(2, attempt);
-      await new Promise((r) => setTimeout(r, Math.min(5000, retryAfterMs)));
+      const computedWaitMs = err?.retryAfterMs
+        ? err.retryAfterMs
+        : err?.retryAfterSeconds
+          ? err.retryAfterSeconds * 1000
+          : baseDelayMs * Math.pow(2, attempt);
+      await new Promise((r) => setTimeout(r, Math.min(maxRetryWaitMs, computedWaitMs)));
     }
   }
   if (lastErr instanceof TranslationProviderError) throw lastErr;
@@ -198,9 +210,79 @@ export function createMyMemoryProvider() {
   };
 }
 
+function buildGlossaryBlock(glossaryEntries = []) {
+  if (!glossaryEntries.length) return '';
+  return `\nOfficial Terminology Glossary (use these exact translations):\n${glossaryEntries
+    .map((g) => `- "${g.sourceTerm}" => "${g.targetTerm}"`)
+    .join('\n')}`;
+}
+
 export function createGeminiProvider() {
   const model = env.geminiModel || 'gemini-3.5-flash-lite';
   const name = 'Gemini';
+
+  async function invokeGemini({ systemPrompt, userPrompt, responseMimeType, maxOutputTokens = 4000, timeoutMs = 25000 }) {
+    return withRetries(
+      async () => {
+        await scheduleGeminiSlot();
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+          model
+        )}:generateContent?key=${encodeURIComponent(env.geminiApiKey)}`;
+        const generationConfig = { temperature: 0.1, maxOutputTokens };
+        if (responseMimeType) {
+          generationConfig.responseMimeType = responseMimeType;
+        }
+        const r = await fetchWithTimeout(
+          url,
+          {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+              systemInstruction: { parts: [{ text: systemPrompt }] },
+              contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+              generationConfig,
+            }),
+          },
+          timeoutMs
+        );
+
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) {
+          const isRateLimited = r.status === 429;
+          const retryable = isRateLimited || r.status >= 500;
+          const err = new TranslationProviderError(j.error?.message || `Gemini API HTTP ${r.status}`, {
+            provider: name,
+            code: isRateLimited ? 'RATE_LIMITED' : 'API_ERROR',
+            status: r.status,
+            retryable,
+          });
+          const parsedDelayMs = extractRetryDelayMs(j, r.headers.get('retry-after'));
+          if (parsedDelayMs) {
+            err.retryAfterMs = parsedDelayMs;
+            if (isRateLimited) bumpGeminiCooldown(parsedDelayMs);
+          } else if (isRateLimited) {
+            err.retryAfterMs = 15000;
+            bumpGeminiCooldown(15000);
+          }
+          throw err;
+        }
+
+        const out = (j.candidates?.[0]?.content?.parts || [])
+          .map((p) => p.text || '')
+          .join('')
+          .trim();
+        if (!out) {
+          throw new TranslationProviderError('Gemini returned empty translation output.', {
+            provider: name,
+            code: 'EMPTY_OUTPUT',
+            retryable: false,
+          });
+        }
+        return { text: out, provider: name, model };
+      },
+      { maxRetries: 3, maxRetryWaitMs: 65000, provider: name }
+    );
+  }
 
   return {
     name,
@@ -208,72 +290,58 @@ export function createGeminiProvider() {
     async translate({ text, sourceCode, targetCode, glossaryEntries = [], timeoutMs = 25000 }) {
       const srcName = LANG_NAMES[sourceCode] || 'English';
       const tgtName = LANG_NAMES[targetCode] || targetCode;
-
-      const glossaryBlock = glossaryEntries.length
-        ? `\nOfficial Terminology Glossary (use these exact translations):\n${glossaryEntries
-            .map((g) => `- "${g.sourceTerm}" => "${g.targetTerm}"`)
-            .join('\n')}`
-        : '';
-
       const systemPrompt =
         'You are a certified translator of Indian government orders. Translate faithfully and formally. ' +
         'Preserve numbers, dates, government reference numbers, names, section numbering, legal references, tables, headings, and placeholders like [[GOV_0]]. ' +
         'Output only the translation.' +
-        glossaryBlock;
+        buildGlossaryBlock(glossaryEntries);
 
-      return withRetries(
-        async () => {
-          const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-            model
-          )}:generateContent?key=${encodeURIComponent(env.geminiApiKey)}`;
-          const r = await fetchWithTimeout(
-            url,
-            {
-              method: 'POST',
-              headers: { 'content-type': 'application/json' },
-              body: JSON.stringify({
-                systemInstruction: { parts: [{ text: systemPrompt }] },
-                contents: [
-                  {
-                    role: 'user',
-                    parts: [{ text: `Translate from ${srcName} into ${tgtName}:\n\n${text}` }],
-                  },
-                ],
-                generationConfig: { temperature: 0.1, maxOutputTokens: 4000 },
-              }),
-            },
-            timeoutMs
-          );
+      return invokeGemini({
+        systemPrompt,
+        userPrompt: `Translate from ${srcName} into ${tgtName}:\n\n${text}`,
+        maxOutputTokens: 4000,
+        timeoutMs,
+      });
+    },
+    async translateBatch({ items, sourceCode, targetCode, glossaryEntries = [], timeoutMs = 45000 }) {
+      if (!Array.isArray(items) || !items.length) {
+        return { translations: new Map(), provider: name, model };
+      }
+      const srcName = LANG_NAMES[sourceCode] || 'English';
+      const tgtName = LANG_NAMES[targetCode] || targetCode;
+      const systemPrompt =
+        `You are a certified translator of Indian government orders. Translate every item from ${srcName} into ${tgtName} faithfully and formally. ` +
+        'Preserve numbers, dates, government reference numbers, names, section numbering, legal references, tables, headings, and placeholders like [[GOV_0]]. ' +
+        'Return strictly valid JSON matching {"translations":[{"key":"<key>","text":"<translated_text>"}]} preserving each input key exactly.' +
+        buildGlossaryBlock(glossaryEntries);
 
-          const j = await r.json().catch(() => ({}));
-          if (!r.ok) {
-            const retryable = r.status === 429 || r.status >= 500;
-            const err = new TranslationProviderError(j.error?.message || `Gemini API HTTP ${r.status}`, {
-              provider: name,
-              code: r.status === 429 ? 'RATE_LIMITED' : 'API_ERROR',
-              status: r.status,
-              retryable,
-            });
-            const ra = Number(r.headers.get('retry-after'));
-            if (ra) err.retryAfterSeconds = ra;
-            throw err;
-          }
+      const res = await invokeGemini({
+        systemPrompt,
+        userPrompt: JSON.stringify({ items: items.map((it) => ({ key: String(it.key), text: it.text })) }),
+        responseMimeType: 'application/json',
+        maxOutputTokens: 8192,
+        timeoutMs,
+      });
 
-          const out = (j.candidates?.[0]?.content?.parts || [])
-            .map((p) => p.text || '')
-            .join('')
-            .trim();
-          if (!out) {
-            throw new TranslationProviderError('Gemini returned empty translation output.', {
-              provider: name,
-              code: 'EMPTY_OUTPUT',
-              retryable: false,
-            });
-          }
-          return { text: out, provider: name, model };
-        },
-        { maxRetries: 2, provider: name }
-      );
+      const translations = new Map();
+      let parsed = null;
+      try {
+        parsed = JSON.parse(res.text);
+      } catch {
+        const match = res.text.match(/\{[\s\S]*\}/);
+        if (match) {
+          parsed = JSON.parse(match[0]);
+        }
+      }
+
+      const list = Array.isArray(parsed?.translations) ? parsed.translations : [];
+      for (const entry of list) {
+        if (entry && entry.key != null && typeof entry.text === 'string' && entry.text.trim()) {
+          translations.set(String(entry.key), entry.text.trim());
+        }
+      }
+
+      return { translations, provider: name, model };
     },
   };
 }

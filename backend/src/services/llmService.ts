@@ -2,6 +2,11 @@ import { env } from '../config/env.js';
 import { LANG_NAMES } from '../config/constants.js';
 import { AppError } from '../errors/AppError.js';
 import { tokenizeMultilingual } from './embeddingService.js';
+import {
+  bumpGeminiCooldown,
+  extractRetryDelayMs,
+  scheduleGeminiSlot,
+} from './geminiRateLimiter.js';
 
 export type AiLlmProviderName = 'claude' | 'gemini' | 'auto' | 'extractive';
 
@@ -155,54 +160,74 @@ export async function callGeminiGenerate(
 
   const model = env.geminiModel || 'gemini-3.5-flash-lite';
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(env.geminiApiKey)}`;
-  const r = await fetchWithTimeout(
-    url,
-    {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: systemPrompt }] },
-        contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-        generationConfig: {
-          temperature: 0.1,
-          maxOutputTokens: options.maxTokens || 1200,
-        },
-      }),
-    },
-    options.timeoutMs || 25000,
-    'Gemini'
-  );
 
-  const data = await r.json().catch(() => ({}));
-  if (!r.ok) {
-    throw new AiProviderError(data?.error?.message || `Gemini HTTP ${r.status}`, {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await scheduleGeminiSlot();
+    const r = await fetchWithTimeout(
+      url,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: systemPrompt }] },
+          contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+          generationConfig: {
+            temperature: 0.1,
+            maxOutputTokens: options.maxTokens || 1200,
+          },
+        }),
+      },
+      options.timeoutMs || 25000,
+      'Gemini'
+    );
+
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      const isRateLimited = r.status === 429;
+      const delayMs = extractRetryDelayMs(data, r.headers.get('retry-after')) || (isRateLimited ? 15000 : 0);
+      if (isRateLimited && delayMs > 0) {
+        bumpGeminiCooldown(delayMs);
+        if (attempt === 0 && delayMs <= 20000) {
+          await new Promise((resolve) => setTimeout(resolve, delayMs));
+          continue;
+        }
+      }
+      throw new AiProviderError(data?.error?.message || `Gemini HTTP ${r.status}`, {
+        provider: 'Gemini',
+        code: isRateLimited ? 'AI_RATE_LIMITED' : 'AI_API_ERROR',
+        status: r.status >= 500 || isRateLimited ? 503 : 502,
+        retryable: isRateLimited || r.status >= 500,
+      });
+    }
+
+    const parts = data?.candidates?.[0]?.content?.parts || [];
+    const text = parts.map((p: { text?: string }) => p.text || '').join('').trim();
+    if (!text) {
+      throw new AiProviderError('Gemini returned an empty completion.', {
+        provider: 'Gemini',
+        code: 'AI_EMPTY_RESPONSE',
+        status: 502,
+        retryable: true,
+      });
+    }
+
+    return {
+      text,
       provider: 'Gemini',
-      code: r.status === 429 ? 'AI_RATE_LIMITED' : 'AI_API_ERROR',
-      status: r.status >= 500 || r.status === 429 ? 503 : 502,
-      retryable: r.status === 429 || r.status >= 500,
-    });
+      model,
+      usage: {
+        inputTokens: data?.usageMetadata?.promptTokenCount,
+        outputTokens: data?.usageMetadata?.candidatesTokenCount,
+      },
+    };
   }
 
-  const parts = data?.candidates?.[0]?.content?.parts || [];
-  const text = parts.map((p: { text?: string }) => p.text || '').join('').trim();
-  if (!text) {
-    throw new AiProviderError('Gemini returned an empty completion.', {
-      provider: 'Gemini',
-      code: 'AI_EMPTY_RESPONSE',
-      status: 502,
-      retryable: true,
-    });
-  }
-
-  return {
-    text,
+  throw new AiProviderError('Gemini request failed after retry.', {
     provider: 'Gemini',
-    model,
-    usage: {
-      inputTokens: data?.usageMetadata?.promptTokenCount,
-      outputTokens: data?.usageMetadata?.candidatesTokenCount,
-    },
-  };
+    code: 'AI_RATE_LIMITED',
+    status: 503,
+    retryable: true,
+  });
 }
 
 function splitSentencesSafe(text: string): string[] {
